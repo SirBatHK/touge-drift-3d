@@ -41,6 +41,7 @@ import {
   loadSave,
   persistSave,
 } from './state/saveManager';
+import { CarLoadDebugStatus } from './cars/carRigBuilder';
 import {
   LicenseExam,
   MapConfig,
@@ -51,6 +52,7 @@ import {
   TrackDirection,
   WeatherMode,
 } from './types/game';
+import { BUILD_LABEL } from './version';
 
 export const App: React.FC = () => {
   const [save, setSave] = useState<PlayerSave>(() => loadSave());
@@ -64,6 +66,7 @@ export const App: React.FC = () => {
   const [raceRunKey, setRaceRunKey] = useState<number>(0);
   const [toasts, setToasts] = useState<string[]>([]);
   const [osmMeta, setOsmMeta] = useState<Record<string, BakedOsmTrackData | undefined>>({});
+  const [carLoadDebug, setCarLoadDebug] = useState<CarLoadDebugStatus | null>(null);
 
   const lobbyCanvasRef = useRef<HTMLDivElement | null>(null);
   const showcaseRef = useRef<LobbyShowcase | null>(null);
@@ -105,7 +108,9 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (activeRace) return;
     if (!lobbyCanvasRef.current) return;
-    const sc = new LobbyShowcase(lobbyCanvasRef.current, save.settings.quality);
+    const sc = new LobbyShowcase(lobbyCanvasRef.current, save.settings.quality, (status) => {
+      setCarLoadDebug(status);
+    });
     showcaseRef.current = sc;
     const liveryId = save.equippedLiveryByCar[save.selectedCarId] ?? 'stock-clean';
     sc.setCar(save.selectedCarId, liveryId, save.equippedFlameId, `KGF-${String(save.level).padStart(4, '0')}`);
@@ -490,6 +495,50 @@ export const App: React.FC = () => {
         ))}
       </div>
 
+      {/* Temporary Garage / Showcase GLB Load Status Debug Line */}
+      {carLoadDebug && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: 66,
+            left: 16,
+            zIndex: 60,
+            pointerEvents: 'none',
+            background: 'rgba(9, 13, 24, 0.88)',
+            border: `1px solid ${carLoadDebug.loadSource === 'GLB' ? '#4ade80' : '#f59e0b'}`,
+            borderRadius: 8,
+            padding: '6px 10px',
+            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+            fontSize: 10,
+            lineHeight: 1.45,
+            color: '#e2e8f0',
+            maxWidth: 460,
+            wordBreak: 'break-all',
+          }}
+        >
+          <div>
+            <strong>loadSource:</strong>{' '}
+            <span style={{ color: carLoadDebug.loadSource === 'GLB' ? '#4ade80' : '#fbbf24', fontWeight: 800 }}>
+              {carLoadDebug.loadSource}
+            </span>{' '}
+            ({carLoadDebug.carLabel})
+          </div>
+          <div>
+            <strong>requestedUrl:</strong> {carLoadDebug.requestedUrl}
+          </div>
+          <div>
+            <strong>httpStatus:</strong>{' '}
+            <span style={{ color: carLoadDebug.loadSource === 'GLB' ? '#4ade80' : '#fb7185' }}>
+              {carLoadDebug.httpStatus}
+            </span>
+          </div>
+          <div>
+            <strong>meshCount:</strong> {carLoadDebug.meshCount} · <strong>triangleCount:</strong>{' '}
+            {carLoadDebug.triangleCount}
+          </div>
+        </div>
+      )}
+
       {/* Lobby HUD */}
       <div className="lobby-overlay">
         <div>
@@ -512,6 +561,17 @@ export const App: React.FC = () => {
               <button className="icon-btn" onClick={() => setActiveModal('settings')}>
                 <Settings size={16} /> 設定
               </button>
+              <div
+                className="currency-pill"
+                style={{
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                  fontSize: 11,
+                  color: '#38bdf8',
+                  borderColor: 'rgba(56, 189, 248, 0.4)',
+                }}
+              >
+                {BUILD_LABEL}
+              </div>
             </div>
           </div>
 

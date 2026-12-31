@@ -4,7 +4,7 @@ import {
   configureAutomotiveRenderer,
   setupAutomotiveEnvironment,
 } from '../cars/automotiveEnvironment';
-import { buildClassicCarRig, ClassicCarRig } from '../cars/carRigBuilder';
+import { buildClassicCarRig, CarLoadDebugStatus, ClassicCarRig } from '../cars/carRigBuilder';
 import { getCarById } from '../data/cars';
 import { getFlameById, getLiveryById } from '../data/customization';
 import { QualityMode } from '../types/game';
@@ -21,6 +21,7 @@ export class LobbyShowcase {
   private camera: THREE.PerspectiveCamera;
   private envHandle: AutomotiveEnvironmentHandle;
   private carRig: ClassicCarRig | null = null;
+  private onCarLoadStatus?: (status: CarLoadDebugStatus) => void;
   private turntable: THREE.Group;
   private rafId: number | null = null;
   private disposed = false;
@@ -34,8 +35,13 @@ export class LobbyShowcase {
   private boundMove: (e: PointerEvent) => void;
   private boundUp: () => void;
 
-  constructor(container: HTMLElement, quality: QualityMode) {
+  constructor(
+    container: HTMLElement,
+    quality: QualityMode,
+    onCarLoadStatus?: (status: CarLoadDebugStatus) => void
+  ) {
     this.container = container;
+    this.onCarLoadStatus = onCarLoadStatus;
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: quality === 'ultra',
@@ -138,7 +144,9 @@ export class LobbyShowcase {
     const car = getCarById(carId);
     const livery = getLiveryById(liveryId);
     const flame = getFlameById(flameId);
-    this.carRig = buildClassicCarRig(car, livery, flame, plate);
+    this.carRig = buildClassicCarRig(car, livery, flame, plate, false, (status) => {
+      this.onCarLoadStatus?.(status);
+    });
     this.turntable.add(this.carRig.root);
   }
 

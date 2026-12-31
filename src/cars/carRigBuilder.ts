@@ -4,7 +4,7 @@ import { resolvePublicAssetUrl } from '../data/cars';
 import { getLiveryTexture } from '../engine/liveryTexture';
 import { getCarFlakeNormalMap } from '../engine/pbrTextures';
 import { CarConfig, ExhaustFlameConfig, LiveryConfig } from '../types/game';
-import { getSharedGltfLoader, isModelFileAvailable } from './glbInspector';
+import { getSharedGltfLoader } from './glbInspector';
 
 export type WheelSlotKey = 'fl' | 'fr' | 'rl' | 'rr';
 
@@ -18,9 +18,20 @@ export interface WheelRigSlot {
   radius: number;
 }
 
+export interface CarLoadDebugStatus {
+  carId: string;
+  carLabel: string;
+  loadSource: 'GLB' | 'FALLBACK_BOX';
+  requestedUrl: string;
+  httpStatus: string;
+  meshCount: number;
+  triangleCount: number;
+}
+
 export interface ClassicCarRig {
   car: CarConfig;
   source: 'glb' | 'procedural';
+  loadStatus: CarLoadDebugStatus;
   root: THREE.Group;
   bodyGroup: THREE.Group;
   wheels: Record<WheelSlotKey, WheelRigSlot>;
@@ -37,6 +48,25 @@ export interface ClassicCarRig {
   /** Returns each wheel's world position relative to the chassis origin (zero per-frame heap churn) */
   getWheelWorldPositionsRelativeToChassis: () => Record<'FL' | 'FR' | 'RL' | 'RR', [number, number, number]>;
   dispose: () => void;
+}
+
+function countVisibleGeometryStats(root: THREE.Object3D): { meshCount: number; triangleCount: number } {
+  let meshCount = 0;
+  let triangleCount = 0;
+  root.traverseVisible((obj) => {
+    if (!(obj as THREE.Mesh).isMesh) return;
+    const mesh = obj as THREE.Mesh;
+    if (mesh.name === 'contact_shadow') return;
+    const geo = mesh.geometry;
+    if (!geo) return;
+    meshCount += 1;
+    if (geo.index) {
+      triangleCount += Math.floor(geo.index.count / 3);
+    } else if (geo.attributes.position) {
+      triangleCount += Math.floor(geo.attributes.position.count / 3);
+    }
+  });
+  return { meshCount, triangleCount };
 }
 
 // Pre-allocated scratch math objects shared outside animation loops
@@ -705,7 +735,8 @@ export function buildClassicCarRig(
   livery: LiveryConfig,
   flame: ExhaustFlameConfig,
   plateText = 'KGF-0001',
-  withHeadlights = false
+  withHeadlights = false,
+  onLoadStatus?: (status: CarLoadDebugStatus) => void
 ): ClassicCarRig {
   const root = new THREE.Group();
   root.name = `car_root_${car.id}`;
@@ -804,9 +835,25 @@ export function buildClassicCarRig(
   let currentReverseEmissive = 0.15;
   let disposed = false;
 
+  const relUrl = resolvePublicAssetUrl(car.modelPath);
+  const requestedUrl =
+    typeof window !== 'undefined' ? new URL(relUrl, window.location.href).href : relUrl;
+  const fallbackStats = countVisibleGeometryStats(root);
+
+  const initialStatus: CarLoadDebugStatus = {
+    carId: car.id,
+    carLabel: car.label,
+    loadSource: 'FALLBACK_BOX',
+    requestedUrl,
+    httpStatus: 'Fetching GLB...',
+    meshCount: fallbackStats.meshCount,
+    triangleCount: fallbackStats.triangleCount,
+  };
+
   const rig: ClassicCarRig = {
     car,
     source: 'procedural',
+    loadStatus: initialStatus,
     root,
     bodyGroup,
     wheels,
@@ -902,177 +949,230 @@ export function buildClassicCarRig(
     },
   };
 
-  // Seamless GLB Upgrade Path: if `public/models/<id>.glb` is present, load & normalize it
-  if (isModelFileAvailable(car.modelPath)) {
-    const glbUrl = resolvePublicAssetUrl(car.modelPath);
-    getSharedGltfLoader().load(
-      glbUrl,
-      (gltf) => {
-        if (disposed) {
-          gltf.scene.traverse((obj) => {
-            if ((obj as THREE.Mesh).isMesh) {
-              const m = obj as THREE.Mesh;
-              m.geometry?.dispose();
-              const ms = Array.isArray(m.material) ? m.material : [m.material];
-              ms.forEach((mat) => mat?.dispose());
-            }
-          });
-          return;
-        }
+  const emitStatus = (next: CarLoadDebugStatus) => {
+    rig.loadStatus = next;
+    onLoadStatus?.(next);
+  };
+  emitStatus(initialStatus);
 
-        const glbScene = gltf.scene;
+  // ALWAYS attempt real HTTP GLB load (never silently skipped behind a build-time flag!)
+  void (async () => {
+    try {
+      const response = await fetch(requestedUrl);
+      if (disposed) return;
+
+      if (!response.ok) {
+        const statusText = `HTTP ${response.status} ${response.statusText || 'Not Found'}`.trim();
+        console.warn(
+          `[CarRigBuilder] ${car.label} GLB request failed (${statusText}) at ${requestedUrl} — using FALLBACK_BOX.`
+        );
+        emitStatus({
+          ...rig.loadStatus,
+          loadSource: 'FALLBACK_BOX',
+          httpStatus: statusText,
+        });
+        return;
+      }
+
+      const arrayBuffer = await response.arrayBuffer();
+      if (disposed) return;
+
+      // Verify binary glTF magic header ("glTF" = 0x46546C67 little-endian) so HTML 404 pages are caught cleanly
+      const headerMagic = arrayBuffer.byteLength >= 4 ? new DataView(arrayBuffer).getUint32(0, true) : 0;
+      if (headerMagic !== 0x46546c67) {
+        const ct = response.headers.get('content-type') ?? 'unknown';
+        const errMsg = `HTTP ${response.status} but invalid GLB header (content-type: ${ct})`;
+        console.warn(`[CarRigBuilder] ${car.label}: ${errMsg} at ${requestedUrl} — using FALLBACK_BOX.`);
+        emitStatus({
+          ...rig.loadStatus,
+          loadSource: 'FALLBACK_BOX',
+          httpStatus: errMsg,
+        });
+        return;
+      }
+
+      const baseDir = requestedUrl.slice(0, requestedUrl.lastIndexOf('/') + 1);
+      const gltf = await getSharedGltfLoader().parseAsync(arrayBuffer, baseDir);
+      if (disposed) {
+        gltf.scene.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            const m = obj as THREE.Mesh;
+            m.geometry?.dispose();
+            const ms = Array.isArray(m.material) ? m.material : [m.material];
+            ms.forEach((mat) => mat?.dispose());
+          }
+        });
+        return;
+      }
+
+      const glbScene = gltf.scene;
+      glbScene.updateMatrixWorld(true);
+
+      // 1. Auto-align longest horizontal axis to +Z and normalize scale to car.targetLength
+      _scratchBox.setFromObject(glbScene);
+      _scratchBox.getSize(_scratchSize);
+      if (_scratchSize.x > _scratchSize.z * 1.15) {
+        glbScene.rotation.y = Math.PI / 2;
         glbScene.updateMatrixWorld(true);
-
-        // 1. Auto-align longest horizontal axis to +Z and normalize scale to car.targetLength
         _scratchBox.setFromObject(glbScene);
         _scratchBox.getSize(_scratchSize);
-        if (_scratchSize.x > _scratchSize.z * 1.15) {
-          glbScene.rotation.y = Math.PI / 2;
-          glbScene.updateMatrixWorld(true);
-          _scratchBox.setFromObject(glbScene);
-          _scratchBox.getSize(_scratchSize);
-        }
-
-        const currentLength = Math.max(_scratchSize.z, 0.01);
-        const normScale = car.targetLength / currentLength;
-        glbScene.scale.multiplyScalar(normScale);
-        glbScene.updateMatrixWorld(true);
-
-        // Center horizontally (X, Z) and rest wheels on Y = 0
-        _scratchBox.setFromObject(glbScene);
-        _scratchBox.getCenter(_scratchCenter);
-        glbScene.position.x -= _scratchCenter.x;
-        glbScene.position.z -= _scratchCenter.z;
-        glbScene.position.y -= _scratchBox.min.y;
-        glbScene.updateMatrixWorld(true);
-
-        // 2. Traverse meshes and apply PBR materials by case-insensitive name matching
-        const namedWheelBuckets: Record<WheelSlotKey, THREE.Object3D[]> = {
-          fl: [],
-          fr: [],
-          rl: [],
-          rr: [],
-        };
-        const candidateMeshes: THREE.Mesh[] = [];
-
-        glbScene.traverse((obj) => {
-          if (!(obj as THREE.Mesh).isMesh) return;
-          const mesh = obj as THREE.Mesh;
-          mesh.castShadow = true;
-          mesh.receiveShadow = true;
-          candidateMeshes.push(mesh);
-
-          const rawMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
-          const key = `${mesh.name} ${mesh.parent?.name ?? ''} ${rawMat?.name ?? ''}`.toLowerCase();
-
-          // Wheel grouping check
-          const slot = matchWheelSlotName(mesh.name) ?? matchWheelSlotName(mesh.parent?.name ?? '');
-          if (slot) {
-            namedWheelBuckets[slot].push(mesh);
-          }
-
-          // PBR material assignment
-          if (/reverse|backup.?light/.test(key)) {
-            const revMat = mats.reverseLightMat.clone();
-            mesh.material = revMat;
-            reverseLightMaterials.push(revMat);
-          } else if (/brake|tail.?light|rear.?light|stop.?light/.test(key)) {
-            const brkMat = mats.brakeLightMat.clone();
-            mesh.material = brkMat;
-            brakeLightMaterials.push(brkMat);
-          } else if (/glass|window|windshield|windscreen|visor/.test(key)) {
-            mesh.material = mats.glassMat;
-          } else if (/tire|tyre|rubber|tread/.test(key)) {
-            mesh.material = mats.tireMat;
-          } else if (/rim|wheel.?hub|alloy|spoke/.test(key)) {
-            mesh.material = mats.rimMat;
-          } else if (/body|paint|chassis|hood|bonnet|door|fender|roof|bumper|spoiler|wing|trunk/.test(key)) {
-            mesh.material = mats.paintMat;
-          }
-        });
-
-        // Hide procedural body & procedural wheel groups (keep exhaust flames & shadow plane)
-        bodyGroup.children.forEach((child) => {
-          if (!flameMeshes.includes(child as THREE.Mesh)) {
-            child.visible = false;
-          }
-        });
-        bodyGroup.add(glbScene);
-
-        // 3. Wrap FL/FR/RL/RR wheels in neutral pivots (with bounding-box corner fallback heuristic)
-        const allFourNamed =
-          namedWheelBuckets.fl.length > 0 &&
-          namedWheelBuckets.fr.length > 0 &&
-          namedWheelBuckets.rl.length > 0 &&
-          namedWheelBuckets.rr.length > 0;
-
-        if (!allFourNamed) {
-          console.warn(
-            `[CarRigBuilder] Non-standard wheel names in ${car.modelPath}; applying bounding-box corner heuristic for FL/FR/RL/RR pivots.`
-          );
-          _scratchBox.setFromObject(glbScene);
-          _scratchBox.getSize(_scratchSize);
-          const halfW = _scratchSize.x * 0.42;
-          const zF = _scratchSize.z * 0.30;
-          const zR = -_scratchSize.z * 0.30;
-          const targetCorners: Record<WheelSlotKey, THREE.Vector3> = {
-            fl: new THREE.Vector3(halfW, 0.35, zF),
-            fr: new THREE.Vector3(-halfW, 0.35, zF),
-            rl: new THREE.Vector3(halfW, 0.35, zR),
-            rr: new THREE.Vector3(-halfW, 0.35, zR),
-          };
-
-          const wheelLike = candidateMeshes.filter((m) => {
-            const b = new THREE.Box3().setFromObject(m);
-            const s = new THREE.Vector3();
-            const c = new THREE.Vector3();
-            b.getSize(s);
-            b.getCenter(c);
-            const lowEnough = c.y < _scratchSize.y * 0.48;
-            const wheelSized = s.y > 0.32 && s.y < 0.95 && s.z > 0.32 && s.z < 0.95;
-            return lowEnough && wheelSized;
-          });
-
-          for (const slotKey of ['fl', 'fr', 'rl', 'rr'] as WheelSlotKey[]) {
-            if (namedWheelBuckets[slotKey].length > 0) continue;
-            const corner = targetCorners[slotKey];
-            let best: THREE.Mesh | null = null;
-            let bestDist = 0.85;
-            for (const m of wheelLike) {
-              const c = new THREE.Box3().setFromObject(m).getCenter(new THREE.Vector3());
-              const d = c.distanceTo(corner);
-              if (d < bestDist) {
-                bestDist = d;
-                best = m;
-              }
-            }
-            if (best) namedWheelBuckets[slotKey].push(best);
-          }
-        }
-
-        // Replace procedural wheel slots with GLB wheel neutral pivots when found
-        for (const slotKey of ['fl', 'fr', 'rl', 'rr'] as WheelSlotKey[]) {
-          if (namedWheelBuckets[slotKey].length > 0) {
-            rig.wheels[slotKey].pivot.visible = false;
-            rig.wheels[slotKey] = wrapWheelMeshesIntoPivot(root, namedWheelBuckets[slotKey]);
-          }
-        }
-
-        rig.frontWheels = [rig.wheels.fl.pivot, rig.wheels.fr.pivot];
-        rig.allWheels = [
-          rig.wheels.fl.spinGroup,
-          rig.wheels.fr.spinGroup,
-          rig.wheels.rl.spinGroup,
-          rig.wheels.rr.spinGroup,
-        ];
-        rig.source = 'glb';
-      },
-      undefined,
-      (err) => {
-        console.warn(`[CarRigBuilder] Failed loading ${car.modelPath}; keeping procedural PBR rig.`, err);
       }
-    );
-  }
+
+      const currentLength = Math.max(_scratchSize.z, 0.01);
+      const normScale = car.targetLength / currentLength;
+      glbScene.scale.multiplyScalar(normScale);
+      glbScene.updateMatrixWorld(true);
+
+      // Center horizontally (X, Z) and rest wheels on Y = 0
+      _scratchBox.setFromObject(glbScene);
+      _scratchBox.getCenter(_scratchCenter);
+      glbScene.position.x -= _scratchCenter.x;
+      glbScene.position.z -= _scratchCenter.z;
+      glbScene.position.y -= _scratchBox.min.y;
+      glbScene.updateMatrixWorld(true);
+
+      // 2. Traverse meshes and apply PBR materials by case-insensitive name matching
+      const namedWheelBuckets: Record<WheelSlotKey, THREE.Object3D[]> = {
+        fl: [],
+        fr: [],
+        rl: [],
+        rr: [],
+      };
+      const candidateMeshes: THREE.Mesh[] = [];
+
+      glbScene.traverse((obj) => {
+        if (!(obj as THREE.Mesh).isMesh) return;
+        const mesh = obj as THREE.Mesh;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        candidateMeshes.push(mesh);
+
+        const rawMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+        const key = `${mesh.name} ${mesh.parent?.name ?? ''} ${rawMat?.name ?? ''}`.toLowerCase();
+
+        // Wheel grouping check
+        const slot = matchWheelSlotName(mesh.name) ?? matchWheelSlotName(mesh.parent?.name ?? '');
+        if (slot) {
+          namedWheelBuckets[slot].push(mesh);
+        }
+
+        // PBR material assignment
+        if (/reverse|backup.?light/.test(key)) {
+          const revMat = mats.reverseLightMat.clone();
+          mesh.material = revMat;
+          reverseLightMaterials.push(revMat);
+        } else if (/brake|tail.?light|rear.?light|stop.?light/.test(key)) {
+          const brkMat = mats.brakeLightMat.clone();
+          mesh.material = brkMat;
+          brakeLightMaterials.push(brkMat);
+        } else if (/glass|window|windshield|windscreen|visor/.test(key)) {
+          mesh.material = mats.glassMat;
+        } else if (/tire|tyre|rubber|tread/.test(key)) {
+          mesh.material = mats.tireMat;
+        } else if (/rim|wheel.?hub|alloy|spoke/.test(key)) {
+          mesh.material = mats.rimMat;
+        } else if (/body|paint|chassis|hood|bonnet|door|fender|roof|bumper|spoiler|wing|trunk/.test(key)) {
+          mesh.material = mats.paintMat;
+        }
+      });
+
+      // Hide procedural body & procedural wheel groups (keep exhaust flames & shadow plane)
+      bodyGroup.children.forEach((child) => {
+        if (!flameMeshes.includes(child as THREE.Mesh)) {
+          child.visible = false;
+        }
+      });
+      bodyGroup.add(glbScene);
+
+      // 3. Wrap FL/FR/RL/RR wheels in neutral pivots (with bounding-box corner fallback heuristic)
+      const allFourNamed =
+        namedWheelBuckets.fl.length > 0 &&
+        namedWheelBuckets.fr.length > 0 &&
+        namedWheelBuckets.rl.length > 0 &&
+        namedWheelBuckets.rr.length > 0;
+
+      if (!allFourNamed) {
+        console.warn(
+          `[CarRigBuilder] Non-standard wheel names in ${car.modelPath}; applying bounding-box corner heuristic for FL/FR/RL/RR pivots.`
+        );
+        _scratchBox.setFromObject(glbScene);
+        _scratchBox.getSize(_scratchSize);
+        const halfW = _scratchSize.x * 0.42;
+        const zF = _scratchSize.z * 0.30;
+        const zR = -_scratchSize.z * 0.30;
+        const targetCorners: Record<WheelSlotKey, THREE.Vector3> = {
+          fl: new THREE.Vector3(halfW, 0.35, zF),
+          fr: new THREE.Vector3(-halfW, 0.35, zF),
+          rl: new THREE.Vector3(halfW, 0.35, zR),
+          rr: new THREE.Vector3(-halfW, 0.35, zR),
+        };
+
+        const wheelLike = candidateMeshes.filter((m) => {
+          const b = new THREE.Box3().setFromObject(m);
+          const s = new THREE.Vector3();
+          const c = new THREE.Vector3();
+          b.getSize(s);
+          b.getCenter(c);
+          const lowEnough = c.y < _scratchSize.y * 0.48;
+          const wheelSized = s.y > 0.32 && s.y < 0.95 && s.z > 0.32 && s.z < 0.95;
+          return lowEnough && wheelSized;
+        });
+
+        for (const slotKey of ['fl', 'fr', 'rl', 'rr'] as WheelSlotKey[]) {
+          if (namedWheelBuckets[slotKey].length > 0) continue;
+          const corner = targetCorners[slotKey];
+          let best: THREE.Mesh | null = null;
+          let bestDist = 0.85;
+          for (const m of wheelLike) {
+            const c = new THREE.Box3().setFromObject(m).getCenter(new THREE.Vector3());
+            const d = c.distanceTo(corner);
+            if (d < bestDist) {
+              bestDist = d;
+              best = m;
+            }
+          }
+          if (best) namedWheelBuckets[slotKey].push(best);
+        }
+      }
+
+      // Replace procedural wheel slots with GLB wheel neutral pivots when found
+      for (const slotKey of ['fl', 'fr', 'rl', 'rr'] as WheelSlotKey[]) {
+        if (namedWheelBuckets[slotKey].length > 0) {
+          rig.wheels[slotKey].pivot.visible = false;
+          rig.wheels[slotKey] = wrapWheelMeshesIntoPivot(root, namedWheelBuckets[slotKey]);
+        }
+      }
+
+      rig.frontWheels = [rig.wheels.fl.pivot, rig.wheels.fr.pivot];
+      rig.allWheels = [
+        rig.wheels.fl.spinGroup,
+        rig.wheels.fr.spinGroup,
+        rig.wheels.rl.spinGroup,
+        rig.wheels.rr.spinGroup,
+      ];
+      rig.source = 'glb';
+
+      const glbStats = countVisibleGeometryStats(root);
+      emitStatus({
+        carId: car.id,
+        carLabel: car.label,
+        loadSource: 'GLB',
+        requestedUrl,
+        httpStatus: `HTTP ${response.status} OK (${(arrayBuffer.byteLength / 1024).toFixed(0)} KB)`,
+        meshCount: glbStats.meshCount,
+        triangleCount: glbStats.triangleCount,
+      });
+    } catch (err) {
+      if (disposed) return;
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.warn(`[CarRigBuilder] Failed loading ${requestedUrl}: ${errMsg} — using FALLBACK_BOX.`);
+      emitStatus({
+        ...rig.loadStatus,
+        loadSource: 'FALLBACK_BOX',
+        httpStatus: `ERR: ${errMsg}`,
+      });
+    }
+  })();
 
   return rig;
 }

@@ -72,28 +72,30 @@ export async function inspectClassicCarGlbs(): Promise<GlbInspectionReport[]> {
   const loader = getSharedGltfLoader();
   const reports: GlbInspectionReport[] = [];
 
-  console.group('[GLB Inspector] Scanning public/models/ for 4 classic cars');
+  console.group('[GLB Inspector] Probing public/models/ for 4 classic cars');
   for (const car of CLASSIC_CARS) {
-    if (!isModelFileAvailable(car.modelPath)) {
-      const warning = `[GLB Inspector] Missing GLB file for ${car.label}: expected public${car.modelPath}. Falling back to procedural PBR silhouette. See README_ASSETS.md.`;
-      console.warn(warning);
-      reports.push({
-        carId: car.id,
-        label: car.label,
-        modelPath: car.modelPath,
-        status: 'missing',
-        meshNames: [],
-        materialNames: [],
-        dimensions: null,
-        forwardAxis: 'unknown',
-        wheels: [],
-        warning,
-      });
-      continue;
-    }
-
-    const url = resolvePublicAssetUrl(car.modelPath);
+    const relUrl = resolvePublicAssetUrl(car.modelPath);
+    const url = typeof window !== 'undefined' ? new URL(relUrl, window.location.href).href : relUrl;
     try {
+      const headRes = await fetch(url, { method: 'HEAD' });
+      if (!headRes.ok) {
+        const warning = `[GLB Inspector] Missing GLB for ${car.label}: ${url} returned HTTP ${headRes.status} ${headRes.statusText}. Falling back to procedural box silhouette.`;
+        console.warn(warning);
+        reports.push({
+          carId: car.id,
+          label: car.label,
+          modelPath: car.modelPath,
+          status: 'missing',
+          meshNames: [],
+          materialNames: [],
+          dimensions: null,
+          forwardAxis: 'unknown',
+          wheels: [],
+          warning,
+        });
+        continue;
+      }
+
       const gltf = await loader.loadAsync(url);
       const root = gltf.scene;
       root.updateMatrixWorld(true);
