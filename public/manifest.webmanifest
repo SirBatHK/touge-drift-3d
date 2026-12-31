@@ -1,0 +1,18 @@
+{
+  "name": "山道甩尾 3D - Touge Drift",
+  "short_name": "山道甩尾",
+  "description": "按住左右，甩過每一個彎。39 張主題賽道、19 部車輛、5 部件改裝與駕照考驗的 3D 網頁飄移遊戲。",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0e0c12",
+  "theme_color": "#0e0c12",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
