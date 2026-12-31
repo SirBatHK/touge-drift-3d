@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "fetch-osm": "node scripts/fetch-osm-tracks.mjs",
     "build": "tsc -b && vite build",
     "preview": "vite preview"
   },

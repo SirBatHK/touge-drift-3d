@@ -32,8 +32,8 @@ export const CARS: CarConfig[] = [
     unlockRule: {
       type: 'challenge',
       requiredCarId: 'honglian',
-      challengeMapIds: ['nuhaichangqiao', 'shiluoshendian'],
-      description: '使用「紅蓮」在怒海長橋或失落神殿跑進目標時間',
+      challengeMapIds: ['tianqiaozhen'],
+      description: '使用「紅蓮」在天橋陣跑進目標時間',
     },
   },
   {
@@ -50,8 +50,8 @@ export const CARS: CarConfig[] = [
     unlockRule: {
       type: 'challenge',
       requiredCarId: 'bairen',
-      challengeMapIds: ['qianbenying', 'fengchehuahai'],
-      description: '使用「白刃」在千本櫻或風車花海跑進目標時間',
+      challengeMapIds: ['tianqiaozhen', 'tuen-mun-road'],
+      description: '使用「白刃」在天橋陣或屯門公路跑進目標時間',
     },
   },
 
@@ -70,8 +70,8 @@ export const CARS: CarConfig[] = [
     unlockRule: {
       type: 'challenge',
       requiredCarId: 'feiyue',
-      challengeMapIds: ['wuyegangwan', 'chifengwenquan'],
-      description: '使用「緋月」在午夜港灣或赤楓溫泉跑進目標時間',
+      challengeMapIds: ['tuen-mun-road'],
+      description: '使用「緋月」在屯門公路跑進目標時間',
     },
   },
   {
@@ -88,8 +88,8 @@ export const CARS: CarConfig[] = [
     unlockRule: {
       type: 'challenge',
       requiredCarId: 'qingsun',
-      challengeMapIds: ['lierihaian', 'shenhailonggong'],
-      description: '使用「青隼」在烈日海岸或深海龍宮跑進目標時間',
+      challengeMapIds: ['tuen-mun-road', 'haruna'],
+      description: '使用「青隼」在屯門公路或榛名山跑進目標時間',
     },
   },
   {
@@ -106,8 +106,8 @@ export const CARS: CarConfig[] = [
     unlockRule: {
       type: 'challenge',
       requiredCarId: 'yinyi',
-      challengeMapIds: ['huoshanhuijinlu', 'shenyelyuan'],
-      description: '使用「銀翼」在火山灰燼路或深夜樂園跑進目標時間',
+      challengeMapIds: ['tuen-mun-road', 'haruna'],
+      description: '使用「銀翼」在屯門公路或榛名山跑進目標時間',
     },
   },
 
@@ -126,8 +126,8 @@ export const CARS: CarConfig[] = [
     unlockRule: {
       type: 'challenge',
       requiredCarId: 'kuangxi',
-      challengeMapIds: ['yueqiujidi', 'shanhumigong'],
-      description: '使用「狂犀」在月球基地或珊瑚迷宮跑進目標時間',
+      challengeMapIds: ['tuen-mun-road', 'haruna'],
+      description: '使用「狂犀」在屯門公路或榛名山跑進目標時間',
     },
   },
   {
@@ -144,8 +144,8 @@ export const CARS: CarConfig[] = [
     unlockRule: {
       type: 'challenge',
       requiredCarId: 'duya',
-      challengeMapIds: ['nihongkejicheng', 'shendianhuanghun'],
-      description: '使用「毒牙」在霓虹科技城或神殿黃昏跑進目標時間',
+      challengeMapIds: ['haruna', 'tuen-mun-road'],
+      description: '使用「毒牙」在榛名山或屯門公路跑進目標時間',
     },
   },
   {
@@ -162,8 +162,8 @@ export const CARS: CarConfig[] = [
     unlockRule: {
       type: 'challenge',
       requiredCarId: 'yefenghuang',
-      challengeMapIds: ['yundingchashan', 'jiguangxuejing'],
-      description: '使用「夜鳳凰」在雲頂茶山或極光雪境跑進目標時間',
+      challengeMapIds: ['haruna'],
+      description: '使用「夜鳳凰」在榛名山跑進目標時間',
     },
   },
 
@@ -182,8 +182,8 @@ export const CARS: CarConfig[] = [
     unlockRule: {
       type: 'challenge',
       requiredCarId: 'leiting',
-      challengeMapIds: ['buyecheng', 'tiankongshanji'],
-      description: '使用「雷霆」在不夜城或天空山脊跑進目標時間',
+      challengeMapIds: ['tuen-mun-road'],
+      description: '使用「雷霆」在屯門公路跑進目標時間',
     },
   },
   {
@@ -200,8 +200,8 @@ export const CARS: CarConfig[] = [
     unlockRule: {
       type: 'challenge',
       requiredCarId: 'chitu',
-      challengeMapIds: ['jiuchongshancheng', 'yueyeguishan'],
-      description: '使用「赤兔」在九重山城或月夜鬼山跑進目標時間',
+      challengeMapIds: ['haruna'],
+      description: '使用「赤兔」在榛名山跑進目標時間',
     },
   },
   {
@@ -218,8 +218,8 @@ export const CARS: CarConfig[] = [
     unlockRule: {
       type: 'challenge',
       requiredCarId: 'zhanshen',
-      challengeMapIds: ['jisusaichechang', 'chiyanhuangmo'],
-      description: '使用「戰神」在極速賽車場或赤岩荒漠跑進目標時間',
+      challengeMapIds: ['haruna', 'tuen-mun-road'],
+      description: '使用「戰神」在榛名山或屯門公路跑進目標時間',
     },
   },
 
@@ -339,8 +339,8 @@ export const CARS: CarConfig[] = [
     unlockRule: {
       type: 'hidden',
       requiredCarId: 'xiuluo',
-      challengeMapIds: ['rongyanhuoshan', 'gangtiematou'],
-      description: '隱藏車：使用「修羅」在熔岩火山或鋼鐵碼頭跑進目標時間解鎖',
+      challengeMapIds: ['haruna'],
+      description: '隱藏車：使用「修羅」在榛名山跑進目標時間解鎖',
     },
   },
 ];

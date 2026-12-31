@@ -27,6 +27,8 @@ jobs:
           cache: 'npm'
       - name: Install dependencies
         run: npm ci
+      - name: Fetch OpenStreetMap road geometry (Haruna & Tuen Mun Road)
+        run: node scripts/fetch-osm-tracks.mjs || true
       - name: Build
         run: npm run build
       - name: Upload artifact

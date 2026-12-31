@@ -157,8 +157,8 @@ export function evaluateAchievements(save: PlayerSave): { save: PlayerSave; newl
   check('ach-cars5', next.unlockedCarIds.length >= 5);
   check('ach-cars12', next.unlockedCarIds.length >= 12);
   check('ach-tour1', next.tourLaps >= 1);
-  check('ach-akina', Object.keys(next.bestTimes).some((k) => k.startsWith('qiumingshan_')));
-  check('ach-spiral', Object.keys(next.bestTimes).some((k) => k.startsWith('luoxuantingcheta_')));
+  check('ach-akina', Object.keys(next.bestTimes).some((k) => k.startsWith('haruna_')));
+  check('ach-spiral', Object.keys(next.bestTimes).some((k) => k.startsWith('tuen-mun-road_')));
   check('ach-lic-c', next.passedLicenses.includes('lic-c'));
   check('ach-lic-legend', next.passedLicenses.includes('lic-legend'));
 
