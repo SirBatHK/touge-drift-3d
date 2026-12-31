@@ -3,6 +3,7 @@ import { getCarById } from '../data/cars';
 import { getFlameById, getLiveryById } from '../data/customization';
 import { QualityMode } from '../types/game';
 import { buildCarRig, CarRig } from './carBuilder';
+import { buildEnvironmentReflection } from './trackGenerator';
 
 /**
  * Interactive 3D rotating showroom turntable used in the Lobby & Garage
@@ -42,14 +43,15 @@ export class LobbyShowcase {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
+    this.scene.environment = buildEnvironmentReflection(this.renderer, false);
     this.camera = new THREE.PerspectiveCamera(
-      42,
+      40,
       (container.clientWidth || 640) / Math.max(1, container.clientHeight || 360),
       0.1,
       100
     );
-    this.camera.position.set(0, 2.35, 7.6);
-    this.camera.lookAt(0, 0.72, 0);
+    this.camera.position.set(0, 2.05, 6.4);
+    this.camera.lookAt(0, 0.68, 0);
 
     // Showroom studio lighting
     this.scene.add(new THREE.HemisphereLight('#93c5fd', '#1e1b4b', 1.05));

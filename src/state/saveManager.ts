@@ -31,7 +31,7 @@ export function createInitialSave(): PlayerSave {
       honglian: createEmptyUpgrades(0),
     },
     equippedLiveryByCar: {
-      honglian: 'tech-legend', // Starter legendary livery
+      honglian: 'stock-clean',
     },
     unlockedLiveryIds: LIVERIES.filter((l) => l.freeStarter).map((l) => l.id),
     equippedFlameId: 'flame-stock',

@@ -17,7 +17,7 @@ export const BUILTIN_MAPS: MapConfig[] = [
     difficulty: 'easy',
     biome: 'ocean-bridge',
     bidirectional: true,
-    defaultTime: 'morning',
+    defaultTime: 'evening',
     roadWidth: 18,
     targetTimeSec: 86,
     wrTimeSec: 74.28,

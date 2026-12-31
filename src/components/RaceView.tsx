@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Flame, Pause, Play, RotateCcw, Trophy, Volume2, Home } from 'lucide-react';
+import { Flame, Home, Pause, Play, RotateCcw, Trophy, Volume2 } from 'lucide-react';
+import { PART_LEVEL_COLORS, PART_SLOTS } from '../data/customization';
 import { audioSynth } from '../engine/audioSynth';
 import { RaceEngine } from '../engine/raceEngine';
-import { PART_LEVEL_COLORS, PART_SLOTS } from '../data/customization';
 import { QualityMode, RaceConfig, RaceHudState, RaceResult } from '../types/game';
 
 interface RaceViewProps {
@@ -30,6 +30,56 @@ export function formatTime(sec: number): string {
   const ms = Math.floor((rem - whole) * 1000);
   return `${String(mins).padStart(2, '0')}:${String(whole).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
 }
+
+/** Circular segmented cyan-to-orange arcade tachometer matching drift.kogfu.com */
+const SegmentedTachometer: React.FC<{ speedKmh: number; gear: number; rpmRatio: number }> = ({
+  speedKmh,
+  gear,
+  rpmRatio,
+}) => {
+  const segments = 32;
+  const activeCount = Math.round(Math.min(1, Math.max(0.05, rpmRatio)) * segments);
+  const startDeg = 135;
+  const sweepDeg = 270;
+
+  return (
+    <div className="tach-wrap">
+      <svg viewBox="0 0 120 120" width="114" height="114">
+        {Array.from({ length: segments }).map((_, i) => {
+          const frac = i / (segments - 1);
+          const deg = startDeg + frac * sweepDeg;
+          const rad = (deg * Math.PI) / 180;
+          const r1 = 44;
+          const r2 = 54;
+          const x1 = 60 + Math.cos(rad) * r1;
+          const y1 = 60 + Math.sin(rad) * r1;
+          const x2 = 60 + Math.cos(rad) * r2;
+          const y2 = 60 + Math.sin(rad) * r2;
+          const isLit = i < activeCount;
+          const color =
+            frac > 0.78 ? '#fb923c' : frac > 0.55 ? '#fde047' : '#2dd4bf';
+          return (
+            <line
+              key={i}
+              x1={x1}
+              y1={y1}
+              x2={x2}
+              y2={y2}
+              stroke={isLit ? color : 'rgba(255,255,255,0.22)'}
+              strokeWidth="3.2"
+              strokeLinecap="round"
+            />
+          );
+        })}
+      </svg>
+      <div className="tach-center">
+        <div className="tach-speed">{speedKmh}</div>
+        <div className="tach-unit">km/h</div>
+        <div className="tach-gear">{gear}</div>
+      </div>
+    </div>
+  );
+};
 
 export const RaceView: React.FC<RaceViewProps> = ({
   config,
@@ -85,10 +135,12 @@ export const RaceView: React.FC<RaceViewProps> = ({
     const padX = (span - (maxX - minX)) * 0.5;
     const padZ = (span - (maxZ - minZ)) * 0.5;
     return {
-      px: 8 + ((x - minX + padX) / span) * 84,
-      py: 8 + ((z - minZ + padZ) / span) * 84,
+      px: 10 + ((x - minX + padX) / span) * 80,
+      py: 10 + ((z - minZ + padZ) / span) * 80,
     };
   };
+
+  const nitroReady = (hud?.nitro ?? 0) >= 1;
 
   return (
     <div className="app-root">
@@ -107,7 +159,7 @@ export const RaceView: React.FC<RaceViewProps> = ({
             onPointerLeave={() => engineRef.current?.setTouchSteer('left', false)}
             onPointerCancel={() => engineRef.current?.setTouchSteer('left', false)}
           >
-            ◀ 按住左甩 (← / A)
+            ◀ 按住左甩
           </div>
           <div
             className="touch-zone right"
@@ -119,160 +171,161 @@ export const RaceView: React.FC<RaceViewProps> = ({
             onPointerLeave={() => engineRef.current?.setTouchSteer('right', false)}
             onPointerCancel={() => engineRef.current?.setTouchSteer('right', false)}
           >
-            按住右甩 (→ / D) ▶
+            按住右甩 ▶
           </div>
         </div>
       )}
 
-      {/* Race HUD */}
+      {/* Clean Unobstructed Arcade Race HUD */}
       <div className="race-hud" style={{ zIndex: 10 }}>
         <div className="race-top">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div className="race-stats-box">
-              <div>
-                <div style={{ fontSize: 11, color: '#94a3b8' }}>
-                  {config.map.name} · {config.direction === 'reverse' ? '反向' : '正向'}
-                  {config.mode === 'demo' ? '（示範自動駕駛）' : ''}
-                </div>
-                <div style={{ fontSize: 20, fontWeight: 900, fontVariantNumeric: 'tabular-nums' }}>
-                  {formatTime(hud?.elapsedSec ?? 0)}
-                </div>
+          {/* Top-Left: Rank, Timer, Target & Transparent Curved Minimap */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div className="hud-outlined">
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: 4 }}>
+                <span style={{ fontSize: 32, fontWeight: 900, fontStyle: 'italic', lineHeight: 1 }}>
+                  {hud?.rank ?? 1}
+                </span>
+                <span style={{ fontSize: 16, fontWeight: 800, opacity: 0.85 }}>/{hud?.totalRacers ?? 1}</span>
+                {config.mode === 'demo' && (
+                  <span style={{ fontSize: 12, marginLeft: 8, color: '#38bdf8' }}>示範自動駕駛</span>
+                )}
               </div>
-              <div style={{ borderLeft: '1px solid rgba(255,255,255,0.14)', paddingLeft: 12 }}>
-                <div style={{ fontSize: 11, color: '#fbbf24' }}>🎯 目標 {formatTime(targetTime)}</div>
-                <div style={{ fontSize: 14, fontWeight: 800 }}>
-                  名次 {hud?.rank ?? 1}/{hud?.totalRacers ?? 1} · {Math.round((hud?.progress ?? 0) * 100)}%
-                </div>
+              <div style={{ fontSize: 20, fontWeight: 900, fontStyle: 'italic', fontVariantNumeric: 'tabular-nums' }}>
+                {formatTime(hud?.elapsedSec ?? 0)}
+              </div>
+              <div style={{ fontSize: 12, fontWeight: 800, color: '#fde047' }}>
+                🎯 {formatTime(targetTime)} · {Math.round((hud?.progress ?? 0) * 100)}%
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button className="icon-btn" onClick={togglePause}>
-                <Pause size={14} /> 暫停
-              </button>
-              {config.mode !== 'demo' && (
-                <button
-                  className="icon-btn"
-                  disabled={(hud?.resetCooldown ?? 0) > 0}
-                  onClick={() => engineRef.current?.resetCar()}
-                >
-                  <RotateCcw size={14} />{' '}
-                  {(hud?.resetCooldown ?? 0) > 0 ? `復位 ${hud!.resetCooldown.toFixed(1)}s` : '復位 (R)'}
-                </button>
-              )}
-              {config.mode === 'demo' && (
-                <button className="icon-btn" onClick={onExit}>
-                  <Home size={14} /> 結束示範
-                </button>
-              )}
-            </div>
+            {minimap && (
+              <div className="minimap-transparent">
+                <svg viewBox="0 0 100 100" width="98" height="98">
+                  <polyline
+                    fill="none"
+                    stroke="rgba(255,255,255,0.88)"
+                    strokeWidth="3.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    points={minimap.points
+                      .map((p) => {
+                        const { px, py } = projectMinimap(p.x, p.z);
+                        return `${px.toFixed(1)},${py.toFixed(1)}`;
+                      })
+                      .join(' ')}
+                  />
+                  {config.mode === 'solo' && hud && (() => {
+                    const r = projectMinimap(hud.rivalMinimapPos.x, hud.rivalMinimapPos.z);
+                    return <circle cx={r.px} cy={r.py} r="4.5" fill="#38bdf8" stroke="#0f172a" strokeWidth="1.2" />;
+                  })()}
+                  {hud && (() => {
+                    const p = projectMinimap(hud.playerMinimapPos.x, hud.playerMinimapPos.z);
+                    return <circle cx={p.px} cy={p.py} r="5.2" fill="#ff3d68" stroke="#ffffff" strokeWidth="1.8" />;
+                  })()}
+                </svg>
+              </div>
+            )}
           </div>
 
-          {/* Rally Pace Note */}
-          {hud?.paceNote && hud.countdown <= 0 && !hud.finished && (
-            <div className={`pace-note-box sev-${hud.paceNote.severity}`}>
-              <div style={{ fontSize: 16, fontWeight: 900 }}>
-                {hud.paceNote.direction === 'left' && '↖ '}
-                {hud.paceNote.direction === 'right' && '↗ '}
-                {hud.paceNote.direction === 'hairpin-left' && '↩ '}
-                {hud.paceNote.direction === 'hairpin-right' && '↪ '}
-                {hud.paceNote.direction === 'hazard' && '⚠️ '}
-                {hud.paceNote.label}
+          {/* Top-Center: Clean Floating Gold-Outlined Pace Notes */}
+          <div style={{ textAlign: 'center', paddingTop: 4 }}>
+            {hud?.paceNote && hud.countdown <= 0 && !hud.finished && (
+              <div className={`pace-note-clean sev-${hud.paceNote.severity}`}>
+                <span>
+                  {hud.paceNote.direction === 'left' && '↖ '}
+                  {hud.paceNote.direction === 'right' && '↗ '}
+                  {hud.paceNote.direction === 'hairpin-left' && '↩ '}
+                  {hud.paceNote.direction === 'hairpin-right' && '↪ '}
+                  {hud.paceNote.direction === 'hazard' && '⚠️ '}
+                  {hud.paceNote.label}
+                </span>
+                <span style={{ marginLeft: 10 }}>
+                  {hud.paceNote.distanceM < 22 ? '入彎' : `${hud.paceNote.distanceM} m`}
+                </span>
               </div>
-              <div style={{ fontSize: 12, color: '#fde68a', fontWeight: 700 }}>
-                {hud.paceNote.distanceM < 18 ? '入彎！' : `${hud.paceNote.distanceM} m`}
-              </div>
-            </div>
-          )}
+            )}
+            {hud?.isDrifting && hud.countdown <= 0 && !hud.finished && (
+              <div className="drift-angle-tag">甩尾 {Math.abs(hud.driftAngleDeg)}°</div>
+            )}
+          </div>
 
-          {/* Curved Minimap */}
-          {minimap && (
-            <div className="minimap-box">
-              <svg viewBox="0 0 100 100" width="100%" height="100%">
-                <polyline
-                  fill="none"
-                  stroke="rgba(255,255,255,0.45)"
-                  strokeWidth="3.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  points={minimap.points
-                    .map((p) => {
-                      const { px, py } = projectMinimap(p.x, p.z);
-                      return `${px.toFixed(1)},${py.toFixed(1)}`;
-                    })
-                    .join(' ')}
-                />
-                {config.mode === 'solo' && hud && (() => {
-                  const r = projectMinimap(hud.rivalMinimapPos.x, hud.rivalMinimapPos.z);
-                  return <circle cx={r.px} cy={r.py} r="4.2" fill="#38bdf8" stroke="#fff" strokeWidth="1" />;
-                })()}
-                {hud && (() => {
-                  const p = projectMinimap(hud.playerMinimapPos.x, hud.playerMinimapPos.z);
-                  return <circle cx={p.px} cy={p.py} r="5" fill="#ff3d68" stroke="#fff" strokeWidth="1.5" />;
-                })()}
-              </svg>
+          {/* Top-Right: Reset, Pause & Circular Segmented Tachometer */}
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+            <div style={{ display: 'flex', gap: 8, paddingTop: 6 }}>
+              {config.mode !== 'demo' ? (
+                <button
+                  className="hud-mini-btn"
+                  disabled={(hud?.resetCooldown ?? 0) > 0}
+                  onClick={() => engineRef.current?.resetCar()}
+                  title="復位 (R)"
+                >
+                  <RotateCcw size={18} />
+                  <span>{(hud?.resetCooldown ?? 0) > 0 ? `${hud!.resetCooldown.toFixed(0)}s` : '復位'}</span>
+                </button>
+              ) : (
+                <button className="hud-mini-btn" onClick={onExit}>
+                  <Home size={18} />
+                  <span>結束</span>
+                </button>
+              )}
+              <button className="hud-mini-btn" onClick={togglePause} title="暫停">
+                <Pause size={18} />
+                <span>暫停</span>
+              </button>
             </div>
-          )}
+
+            <SegmentedTachometer
+              speedKmh={hud?.speedKmh ?? 0}
+              gear={hud?.gear ?? 1}
+              rpmRatio={hud?.rpmRatio ?? 0.1}
+            />
+          </div>
         </div>
 
         {/* Center Alerts */}
         <div className="race-center-banners">
           {hud && hud.countdown > 0 && <div className="countdown-num">{hud.countdown}</div>}
-          {hud?.countersteerWarning && <div className="countersteer-banner">⚠️ 反打救車！輕點反方向</div>}
+          {hud?.countersteerWarning && <div className="countersteer-banner">⚠️ 反打！輕點反方向</div>}
           {hud?.exitBoostBanner && (
             <div className="exit-banner">
               ⚡ {hud.exitBoostBanner.label} +{hud.exitBoostBanner.bonus} km/h
             </div>
           )}
-          {hud?.wallImpactText && (
-            <div
-              style={{
-                background: 'rgba(15, 23, 42, 0.85)',
-                padding: '5px 14px',
-                borderRadius: 10,
-                fontSize: 13,
-                fontWeight: 800,
-              }}
-            >
-              {hud.wallImpactText}
-            </div>
-          )}
+          {hud?.wallImpactText && <div className="impact-toast">{hud.wallImpactText}</div>}
         </div>
 
-        {/* Bottom Nitro + Speedo */}
-        <div className="race-bottom">
-          <div style={{ fontSize: 12, color: '#cbd5e1', background: 'rgba(14,12,20,0.65)', padding: '5px 10px', borderRadius: 8 }}>
-            {hud?.isDrifting ? `🔥 甩尾中 ${Math.abs(hud.driftAngleDeg)}°` : '按住左右甩尾 · 鬆手回正拿加速'}
-          </div>
-
-          <div className="nitro-panel">
-            <div className="nitro-bars">
-              <div className="nitro-bar">
-                <div className="nitro-bar-fill" style={{ width: `${Math.min(1, hud?.nitro ?? 0) * 100}%` }} />
+        {/* Bottom-Center: Sleek Nitro Capsule (just like drift.kogfu.com!) */}
+        <div style={{ display: 'flex', justifyContent: 'center', paddingBottom: 4 }}>
+          <button
+            className={`nitro-capsule ${nitroReady ? 'ready' : ''}`}
+            disabled={config.mode === 'demo' || !nitroReady}
+            onClick={() => engineRef.current?.triggerNitro()}
+            style={{ pointerEvents: 'auto' }}
+          >
+            <div className="nitro-capsule-icon">
+              <Flame size={22} />
+            </div>
+            <div className="nitro-capsule-body">
+              <div style={{ fontSize: 15, fontWeight: 900, letterSpacing: '0.12em' }}>
+                {hud?.isNitroActive ? '氮氣爆發中！' : '氮氣'}
               </div>
-              <div className="nitro-bar">
-                <div className="nitro-bar-fill" style={{ width: `${Math.max(0, (hud?.nitro ?? 0) - 1) * 100}%` }} />
+              <div className="nitro-capsule-bars">
+                <div className="nitro-capsule-bar">
+                  <div
+                    className="nitro-capsule-fill"
+                    style={{ width: `${Math.min(1, hud?.nitro ?? 0) * 100}%` }}
+                  />
+                </div>
+                <div className="nitro-capsule-bar">
+                  <div
+                    className="nitro-capsule-fill"
+                    style={{ width: `${Math.max(0, (hud?.nitro ?? 0) - 1) * 100}%` }}
+                  />
+                </div>
               </div>
             </div>
-            {config.mode !== 'demo' && (
-              <button
-                className={`nitro-btn ${(hud?.nitro ?? 0) >= 1 ? 'ready' : ''}`}
-                disabled={(hud?.nitro ?? 0) < 1}
-                onClick={() => engineRef.current?.triggerNitro()}
-              >
-                <Flame size={15} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                氮氣推進 (Space)
-              </button>
-            )}
-          </div>
-
-          <div className="speedo-card">
-            <div style={{ fontSize: 11, color: '#38bdf8', fontWeight: 800 }}>
-              GEAR {hud?.gear ?? 1} · {hud?.fps ?? 60} FPS
-            </div>
-            <div className="speedo-val">{hud?.speedKmh ?? 0}</div>
-            <div style={{ fontSize: 11, color: '#94a3b8' }}>km/h</div>
-          </div>
+          </button>
         </div>
       </div>
 
