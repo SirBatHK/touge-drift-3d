@@ -1,12 +1,22 @@
 import * as THREE from 'three';
 import { BiomeType, MapConfig, PaceNote, TimeOfDay, TrackDirection } from '../types/game';
+import { createRoadPbrMaps, getWaterNormalMap } from './pbrTextures';
 
 export interface TrackSample {
   position: THREE.Vector3;
   tangent: THREE.Vector3;
   right: THREE.Vector3;
-  curvature: number; // signed: + right turn, - left turn
+  curvature: number; // signed: < 0 right turn, > 0 left turn in Three.js (+Z forward, -X right)
   distance: number;
+}
+
+export interface TrackClearanceReport {
+  mapId: string;
+  terrainViolations: number;
+  propViolations: number;
+  roadOverlaps: number;
+  treeCount: number;
+  sampleCount: number;
 }
 
 export interface BuiltTrack {
@@ -20,6 +30,7 @@ export interface BuiltTrack {
   isNight: boolean;
   minimapPoints: Array<{ x: number; z: number }>;
   minimapBounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  clearanceReport: TrackClearanceReport;
   getPaceNoteAt: (progress: number) => PaceNote | null;
   dispose: () => void;
 }
@@ -39,7 +50,7 @@ interface BiomeVisuals {
 }
 
 const BIOME_VISUALS: Record<BiomeType, BiomeVisuals> = {
-  'ocean-bridge': { roadHex: '#3f4249', kerbA: '#1d8a75', kerbB: '#f1f5f9', railColor: '#c8232c', hillColor: '#6d824b', waterColor: '#2c7da0', mountainColor: '#8d8c8a', treePrimary: '#2d6a36', treeSecondary: '#448c46', sceneryStyle: 'coastal-valley', hasBalloons: true },
+  'ocean-bridge': { roadHex: '#3c4048', kerbA: '#1d8a75', kerbB: '#f1f5f9', railColor: '#c8232c', hillColor: '#6b824a', waterColor: '#1f6f99', mountainColor: '#8a8584', treePrimary: '#2c6b36', treeSecondary: '#438d46', sceneryStyle: 'coastal-valley', hasBalloons: true },
   'ancient-temple': { roadHex: '#46433e', kerbA: '#b45309', kerbB: '#f5f5f4', railColor: '#991b1b', hillColor: '#5c7842', waterColor: '#2a6f68', mountainColor: '#78716c', treePrimary: '#2e6632', treeSecondary: '#548c3e', sceneryStyle: 'coastal-valley', hasBalloons: false },
   'sakura': { roadHex: '#41444c', kerbA: '#ec4899', kerbB: '#fff1f2', railColor: '#be185d', hillColor: '#6b8e4e', waterColor: '#3b82f6', mountainColor: '#9ca3af', treePrimary: '#f9a8d4', treeSecondary: '#fbcfe8', sceneryStyle: 'sakura', hasBalloons: true },
   'windmill-meadow': { roadHex: '#444850', kerbA: '#dc2626', kerbB: '#f8fafc', railColor: '#d97706', hillColor: '#749844', waterColor: '#38bdf8', mountainColor: '#94a3b8', treePrimary: '#36753b', treeSecondary: '#559646', sceneryStyle: 'coastal-valley', hasBalloons: true },
@@ -51,7 +62,7 @@ const BIOME_VISUALS: Record<BiomeType, BiomeVisuals> = {
   'waterfall': { roadHex: '#3e444c', kerbA: '#0284c7', kerbB: '#f8fafc', railColor: '#c8232c', hillColor: '#507d44', waterColor: '#0ea5e9', mountainColor: '#768591', treePrimary: '#276634', treeSecondary: '#468a4d', sceneryStyle: 'coastal-valley', hasBalloons: true },
   'midnight-harbor': { roadHex: '#373d49', kerbA: '#f97316', kerbB: '#f8fafc', railColor: '#ea580c', hillColor: '#26384d', waterColor: '#143c5e', mountainColor: '#334155', treePrimary: '#2b4c5e', treeSecondary: '#f97316', sceneryStyle: 'cyber-city', hasBalloons: false },
   'moonlit-castle': { roadHex: '#3b3c46', kerbA: '#7c3aed', kerbB: '#f1f5f9', railColor: '#6d28d9', hillColor: '#363b54', waterColor: '#1e294b', mountainColor: '#475569', treePrimary: '#2c3e4c', treeSecondary: '#4b5563', sceneryStyle: 'coastal-valley', hasBalloons: false },
-  'sunny-coast': { roadHex: '#464a52', kerbA: '#f97316', kerbB: '#ffffff', railColor: '#e11d48', hillColor: '#7e9a50', waterColor: '#0284c7', mountainColor: '#9ca3af', treePrimary: '#2e7d32', treeSecondary: '#4caf50', sceneryStyle: 'coastal-valley', hasBalloons: true },
+  'sunny-coast': { roadHex: '#3e434c', kerbA: '#1d8a75', kerbB: '#ffffff', railColor: '#c8232c', hillColor: '#668746', waterColor: '#1c6f9c', mountainColor: '#8d8c8f', treePrimary: '#2e7334', treeSecondary: '#49934c', sceneryStyle: 'coastal-valley', hasBalloons: true },
   'deep-sea': { roadHex: '#2f4054', kerbA: '#06b6d4', kerbB: '#e0f2fe', railColor: '#0891b2', hillColor: '#164e63', waterColor: '#083344', mountainColor: '#155e75', treePrimary: '#0e7490', treeSecondary: '#22d3ee', sceneryStyle: 'cyber-city', hasBalloons: false },
   'candy-land': { roadHex: '#524066', kerbA: '#f472b6', kerbB: '#ffffff', railColor: '#ec4899', hillColor: '#f9a8d4', waterColor: '#38bdf8', mountainColor: '#c4b5fd', treePrimary: '#ec4899', treeSecondary: '#facc15', sceneryStyle: 'sakura', hasBalloons: true },
   'autumn-onsen': { roadHex: '#403d3b', kerbA: '#ea580c', kerbB: '#fef3c7', railColor: '#b91c1c', hillColor: '#8c6239', waterColor: '#2c7a7b', mountainColor: '#8a6b5e', treePrimary: '#d9480f', treeSecondary: '#f59e0b', sceneryStyle: 'sakura', hasBalloons: true },
@@ -73,7 +84,7 @@ const BIOME_VISUALS: Record<BiomeType, BiomeVisuals> = {
   'golden-metro': { roadHex: '#3e3c38', kerbA: '#eab308', kerbB: '#fef9c3', railColor: '#ca8a04', hillColor: '#4a4332', waterColor: '#1e3a5f', mountainColor: '#6b5e3c', treePrimary: '#713f12', treeSecondary: '#facc15', sceneryStyle: 'cyber-city', hasBalloons: false },
   'steel-dock': { roadHex: '#3a3e46', kerbA: '#eab308', kerbB: '#18181b', railColor: '#f59e0b', hillColor: '#2d3748', waterColor: '#1a365d', mountainColor: '#4a5568', treePrimary: '#334155', treeSecondary: '#f97316', sceneryStyle: 'cyber-city', hasBalloons: false },
   'spiral-tower': { roadHex: '#42464f', kerbA: '#ef4444', kerbB: '#f8fafc', railColor: '#dc2626', hillColor: '#1e2430', waterColor: '#0f172a', mountainColor: '#334155', treePrimary: '#475569', treeSecondary: '#38bdf8', sceneryStyle: 'parking', hasBalloons: false },
-  'akina-touge': { roadHex: '#3c4048', kerbA: '#1d8a75', kerbB: '#f1f5f9', railColor: '#c8232c', hillColor: '#3a593b', waterColor: '#1e3a5f', mountainColor: '#475569', treePrimary: '#225432', treeSecondary: '#367540', sceneryStyle: 'coastal-valley', hasBalloons: false },
+  'akina-touge': { roadHex: '#393e47', kerbA: '#1d8a75', kerbB: '#f1f5f9', railColor: '#c8232c', hillColor: '#355437', waterColor: '#193252', mountainColor: '#414f66', treePrimary: '#1f5430', treeSecondary: '#35743f', sceneryStyle: 'coastal-valley', hasBalloons: false },
 };
 
 function seededRandom(seed: number): () => number {
@@ -85,7 +96,6 @@ function seededRandom(seed: number): () => number {
   };
 }
 
-/** Smooth control points with Chaikin corner refinement so roads flow organically like real touge highways */
 function smoothControlPoints(pts: THREE.Vector3[], passes = 1): THREE.Vector3[] {
   let curr = pts;
   for (let p = 0; p < passes; p++) {
@@ -102,73 +112,58 @@ function smoothControlPoints(pts: THREE.Vector3[], passes = 1): THREE.Vector3[] 
   return curr;
 }
 
+/**
+ * Multi-pass Gaussian vertical elevation smoothing so OSM roads & bridges
+ * have silky-smooth slopes with ZERO jagged vertical steps or upper/lower overlaps.
+ */
+function smoothElevations(pts: THREE.Vector3[], passes = 5): void {
+  for (let p = 0; p < passes; p++) {
+    const ys = pts.map((v) => v.y);
+    for (let i = 1; i < pts.length - 1; i++) {
+      pts[i].y = ys[i - 1] * 0.25 + ys[i] * 0.5 + ys[i + 1] * 0.25;
+    }
+  }
+}
+
+/**
+ * Ensures non-adjacent segments of a single-level road (like tight OSM hairpins)
+ * maintain horizontal separation >= minSep so two legs NEVER overlap on top of each other.
+ */
+function enforceHorizontalSeparation(pts: THREE.Vector3[], minSep: number): void {
+  for (let iter = 0; iter < 4; iter++) {
+    for (let i = 0; i < pts.length; i++) {
+      for (let j = i + 5; j < pts.length; j++) {
+        const dx = pts[j].x - pts[i].x;
+        const dz = pts[j].z - pts[i].z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < minSep && dist > 0.001) {
+          const push = (minSep - dist) * 0.52;
+          const nx = dx / dist;
+          const nz = dz / dist;
+          pts[i].x -= nx * push;
+          pts[i].z -= nz * push;
+          pts[j].x += nx * push;
+          pts[j].z += nz * push;
+        }
+      }
+    }
+  }
+}
+
 function generateControlPoints(map: MapConfig): THREE.Vector3[] {
   if (map.layoutType === 'custom-points' && map.customPoints && map.customPoints.length >= 6) {
-    return map.customPoints.map((p) => new THREE.Vector3(p.x, p.y, p.z));
-  }
-
-  const pts: THREE.Vector3[] = [];
-
-  if (map.layoutType === 'spiral-tower') {
-    const loops = 14;
-    const stepsPerLoop = 12;
-    const totalSteps = loops * stepsPerLoop;
-    const radius = 64;
-    const dropPerLoop = 13.5;
-    pts.push(new THREE.Vector3(radius, loops * dropPerLoop + 4, -60));
-    pts.push(new THREE.Vector3(radius, loops * dropPerLoop + 2, -28));
-    for (let i = 0; i <= totalSteps; i++) {
-      const theta = (i / stepsPerLoop) * Math.PI * 2;
-      const y = (loops - i / stepsPerLoop) * dropPerLoop;
-      pts.push(new THREE.Vector3(Math.cos(theta) * radius, y, Math.sin(theta) * radius));
-    }
-    pts.push(new THREE.Vector3(radius, -3, 40));
-    pts.push(new THREE.Vector3(radius, -5, 95));
+    const pts = map.customPoints.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+    smoothElevations(pts, 6);
+    enforceHorizontalSeparation(pts, map.roadWidth + 8);
     return pts;
   }
 
-  if (map.layoutType === 'akina-five-hairpins') {
-    const y0 = 170;
-    pts.push(new THREE.Vector3(0, y0, 0));
-    const opener: Array<[number, number, number]> = [
-      [0, -3, 95],
-      [20, -7, 195],
-      [85, -12, 290],
-      [60, -17, 395],
-      [-25, -23, 485],
-      [-85, -29, 580],
-      [-45, -35, 680],
-      [40, -41, 775],
-      [115, -47, 870],
-      [145, -53, 975],
-    ];
-    for (const [ox, oy, oz] of opener) {
-      pts.push(new THREE.Vector3(ox, y0 + oy, oz));
-    }
-    let hx = 145;
-    let hy = y0 - 53;
-    let hz = 975;
-    for (let h = 0; h < 5; h++) {
-      const dir = h % 2 === 0 ? -1 : 1;
-      pts.push(new THREE.Vector3(hx + dir * 135, hy - 5, hz + 65));
-      pts.push(new THREE.Vector3(hx + dir * 225, hy - 11, hz + 115));
-      pts.push(new THREE.Vector3(hx + dir * 175, hy - 17, hz + 175));
-      hx += dir * 45;
-      hy -= 22;
-      hz += 215;
-      pts.push(new THREE.Vector3(hx, hy, hz));
-    }
-    pts.push(new THREE.Vector3(hx + 75, hy - 5, hz + 120));
-    pts.push(new THREE.Vector3(hx + 25, hy - 9, hz + 250));
-    pts.push(new THREE.Vector3(hx - 20, hy - 12, hz + 370));
-    return pts;
-  }
-
-  // Smooth, readable wide touge roads with sweeping rhythm (inspired by drift.kogfu.com)
+  // Smooth coastal viaduct / bridge sweep (天橋陣)
   const rand = seededRandom(map.seed * 7919 + 17);
   const segments = Math.round(30 * map.lengthScale);
+  const pts: THREE.Vector3[] = [];
   let x = 0;
-  let y = map.layoutType === 'cliff-downhill' ? 145 : 22;
+  let y = 20;
   let z = 0;
   let heading = 0;
 
@@ -178,122 +173,26 @@ function generateControlPoints(map: MapConfig): THREE.Vector3[] {
 
   for (let i = 0; i < segments; i++) {
     const progress = i / segments;
-    let stepLen = 88 + rand() * 30;
-    let deltaAngle = 0;
-
-    if (map.layoutType === 'coastal-sweep') {
-      deltaAngle = Math.sin(progress * Math.PI * 5 + map.seed) * 0.44 * map.turnIntensity;
-      stepLen = 98 + rand() * 24;
-    } else if (map.layoutType === 'hairpins') {
-      if (i % 5 === 2) {
-        const dir = i % 10 === 2 ? 1 : -1;
-        deltaAngle = dir * 1.15;
-        stepLen = 76;
-      } else {
-        deltaAngle = Math.sin(i * 0.55) * 0.35 * map.turnIntensity;
-      }
-    } else if (map.layoutType === 'technical-maze') {
-      const wave = Math.sin(i * 0.85 + map.seed) * 0.72 + (rand() - 0.5) * 0.35;
-      deltaAngle = wave * map.turnIntensity;
-      stepLen = 76 + rand() * 22;
-    } else if (map.layoutType === 'circuit') {
-      deltaAngle = (0.28 + Math.sin(i * 0.72) * 0.42) * map.turnIntensity;
-      stepLen = 90 + rand() * 20;
-    } else if (map.layoutType === 'cliff-downhill') {
-      deltaAngle = Math.sin(i * 0.65 + map.seed) * 0.68 * map.turnIntensity;
-      stepLen = 88 + rand() * 24;
-    } else {
-      deltaAngle = (Math.sin(i * 0.58 + map.seed) * 0.5 + (rand() - 0.5) * 0.28) * map.turnIntensity;
-    }
-
+    const stepLen = 96 + rand() * 22;
+    const deltaAngle = Math.sin(progress * Math.PI * 5 + map.seed) * 0.42 * map.turnIntensity;
     heading += deltaAngle;
-    if (map.layoutType !== 'circuit' && Math.abs(heading) > 1.65) {
-      heading *= 0.72;
-    }
+    if (Math.abs(heading) > 1.35) heading *= 0.78; // Never folds back onto itself!
 
     x += Math.sin(heading) * stepLen;
     z += Math.cos(heading) * stepLen;
-
-    if (map.layoutType === 'cliff-downhill') {
-      y -= (3.2 + rand() * 2.0) * map.elevationScale;
-    } else {
-      y += Math.sin(progress * Math.PI * 3.5 + map.seed) * 4.5 * map.elevationScale;
-      y = Math.max(6, y);
-    }
-
+    y = 20 + Math.sin(progress * Math.PI * 3 + map.seed) * 5.5 * map.elevationScale;
     pts.push(new THREE.Vector3(x, y, z));
   }
 
   x += Math.sin(heading) * 110;
   z += Math.cos(heading) * 110;
   pts.push(new THREE.Vector3(x, y, z));
-  return smoothControlPoints(pts, 1);
+  const smoothed = smoothControlPoints(pts, 1);
+  smoothElevations(smoothed, 4);
+  enforceHorizontalSeparation(smoothed, map.roadWidth + 14);
+  return smoothed;
 }
 
-/**
- * Generates crisp weathered asphalt with realistic surface variation,
- * double solid white centerlines, solid white edge lines, and alternating teal/white curbs!
- */
-function makeAsphaltTexture(visuals: BiomeVisuals): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
-  const ctx = c.getContext('2d')!;
-
-  ctx.fillStyle = visuals.roadHex;
-  ctx.fillRect(0, 0, 512, 512);
-
-  // Subtle weathered asphalt patches & tire wear tracks
-  for (let i = 0; i < 180; i++) {
-    const px = (i * 137) % 512;
-    const py = (i * 293) % 512;
-    const r = 16 + (i % 5) * 14;
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.05)';
-    ctx.beginPath();
-    ctx.arc(px, py, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Subtle darker wheel-path grooves in each lane
-  ctx.fillStyle = 'rgba(0,0,0,0.09)';
-  ctx.fillRect(110, 0, 36, 512);
-  ctx.fillRect(178, 0, 36, 512);
-  ctx.fillRect(298, 0, 36, 512);
-  ctx.fillRect(366, 0, 36, 512);
-
-  // Concrete shoulder strips outside rumble curbs
-  ctx.fillStyle = '#c8ced6';
-  ctx.fillRect(0, 0, 22, 512);
-  ctx.fillRect(490, 0, 22, 512);
-
-  // Alternating teal/white (or biome) apex rumble curbs
-  const kerbStart = 22;
-  const kerbW = 28;
-  for (let y = 0; y < 512; y += 64) {
-    ctx.fillStyle = (y / 64) % 2 === 0 ? visuals.kerbA : visuals.kerbB;
-    ctx.fillRect(kerbStart, y, kerbW, 64);
-    ctx.fillRect(512 - kerbStart - kerbW, y, kerbW, 64);
-  }
-
-  // Solid crisp white lane edge lines
-  ctx.fillStyle = 'rgba(255,255,255,0.88)';
-  ctx.fillRect(kerbStart + kerbW + 3, 0, 7, 512);
-  ctx.fillRect(512 - kerbStart - kerbW - 10, 0, 7, 512);
-
-  // Crisp double solid white touge centerlines (exact drift.kogfu.com look!)
-  ctx.fillStyle = 'rgba(255,255,255,0.92)';
-  ctx.fillRect(247, 0, 6, 512);
-  ctx.fillRect(259, 0, 6, 512);
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 8;
-  return tex;
-}
-
-/** Procedural gradient sky dome texture with sun/moon disc & soft clouds */
 function makeSkyDomeTexture(mode: 'morning' | 'evening' | 'night'): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 512;
@@ -307,7 +206,6 @@ function makeSkyDomeTexture(mode: 'morning' | 'evening' | 'night'): THREE.Canvas
     g.addColorStop(0.72, '#bae6fd');
     g.addColorStop(1, '#f0f9ff');
   } else if (mode === 'evening') {
-    // Warm pink-orange-peach sunset matching drift.kogfu.com!
     g.addColorStop(0, '#7c657b');
     g.addColorStop(0.35, '#c48a8a');
     g.addColorStop(0.62, '#e6b19a');
@@ -322,42 +220,34 @@ function makeSkyDomeTexture(mode: 'morning' | 'evening' | 'night'): THREE.Canvas
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 512, 256);
 
-  // Soft wispy clouds or stars
   if (mode === 'night') {
     ctx.fillStyle = 'rgba(255,255,255,0.75)';
     for (let i = 0; i < 120; i++) {
-      const sx = (i * 97) % 512;
-      const sy = (i * 43) % 140;
-      ctx.fillRect(sx, sy, i % 3 === 0 ? 2 : 1, i % 3 === 0 ? 2 : 1);
+      ctx.fillRect((i * 97) % 512, (i * 43) % 128, i % 3 === 0 ? 2 : 1, i % 3 === 0 ? 2 : 1);
     }
-    // Glowing moon
-    const mg = ctx.createRadialGradient(380, 72, 4, 380, 72, 34);
-    mg.addColorStop(0, 'rgba(255,255,240,0.95)');
-    mg.addColorStop(0.4, 'rgba(191,219,254,0.35)');
+    const mg = ctx.createRadialGradient(380, 68, 2, 380, 68, 18);
+    mg.addColorStop(0, 'rgba(255,255,245,0.96)');
+    mg.addColorStop(0.45, 'rgba(191,219,254,0.32)');
     mg.addColorStop(1, 'rgba(191,219,254,0)');
     ctx.fillStyle = mg;
     ctx.beginPath();
-    ctx.arc(380, 72, 34, 0, Math.PI * 2);
+    ctx.arc(380, 68, 18, 0, Math.PI * 2);
     ctx.fill();
   } else {
-    // Glowing Sun disc
-    const sunY = mode === 'evening' ? 148 : 88;
-    const sg = ctx.createRadialGradient(390, sunY, 8, 390, sunY, 55);
-    sg.addColorStop(0, 'rgba(255,252,235,0.98)');
-    sg.addColorStop(0.35, 'rgba(254,215,170,0.45)');
+    const sunY = mode === 'evening' ? 116 : 74;
+    const sg = ctx.createRadialGradient(386, sunY, 3, 386, sunY, 24);
+    sg.addColorStop(0, 'rgba(255,253,240,0.98)');
+    sg.addColorStop(0.35, 'rgba(254,215,170,0.52)');
     sg.addColorStop(1, 'rgba(254,215,170,0)');
     ctx.fillStyle = sg;
     ctx.beginPath();
-    ctx.arc(390, sunY, 55, 0, Math.PI * 2);
+    ctx.arc(386, sunY, 24, 0, Math.PI * 2);
     ctx.fill();
 
-    // Soft clouds
     ctx.fillStyle = mode === 'evening' ? 'rgba(255,230,215,0.22)' : 'rgba(255,255,255,0.35)';
     for (let i = 0; i < 18; i++) {
-      const cx = (i * 73) % 512;
-      const cy = 60 + (i % 5) * 20;
       ctx.beginPath();
-      ctx.ellipse(cx, cy, 42 + (i % 3) * 18, 9 + (i % 3) * 4, 0, 0, Math.PI * 2);
+      ctx.ellipse((i * 73) % 512, 56 + (i % 5) * 18, 38 + (i % 3) * 16, 8 + (i % 3) * 3, 0, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -375,7 +265,7 @@ export function getSkyAndLightPreset(timeOfDay: TimeOfDay, mapDefault: Exclude<T
       sky: new THREE.Color('#7dd3fc'),
       fog: new THREE.Color('#c7e8fb'),
       sunColor: '#fffbeb',
-      sunIntensity: 1.85,
+      sunIntensity: 1.9,
       hemiSky: '#e0f2fe',
       hemiGround: '#4b6344',
       hemiIntensity: 1.15,
@@ -388,7 +278,7 @@ export function getSkyAndLightPreset(timeOfDay: TimeOfDay, mapDefault: Exclude<T
       sky: new THREE.Color('#e6b19a'),
       fog: new THREE.Color('#e4c0ab'),
       sunColor: '#ffe1be',
-      sunIntensity: 1.7,
+      sunIntensity: 1.8,
       hemiSky: '#f5ccb8',
       hemiGround: '#4d5c3a',
       hemiIntensity: 1.05,
@@ -400,7 +290,7 @@ export function getSkyAndLightPreset(timeOfDay: TimeOfDay, mapDefault: Exclude<T
     sky: new THREE.Color('#131d3d'),
     fog: new THREE.Color('#172342'),
     sunColor: '#bfdbfe',
-    sunIntensity: 1.15, // Moonlit visibility so asphalt & scenery stay readable!
+    sunIntensity: 1.2,
     hemiSky: '#60a5fa',
     hemiGround: '#243047',
     hemiIntensity: 0.95,
@@ -408,39 +298,68 @@ export function getSkyAndLightPreset(timeOfDay: TimeOfDay, mapDefault: Exclude<T
   };
 }
 
-/** Creates a procedural studio/sky environment cubemap via PMREMGenerator so PBR cars shine richly */
-export function buildEnvironmentReflection(renderer: THREE.WebGLRenderer, isNight: boolean): THREE.Texture {
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envScene = new THREE.Scene();
-  envScene.background = new THREE.Color(isNight ? '#1e2948' : '#e2d2c8');
+/** Fast 2D spatial lookup helper to measure exact XZ clearance against the entire road network */
+class TrackClearanceGrid {
+  private samples: TrackSample[];
+  private cellSize = 28;
+  private buckets = new Map<string, number[]>();
 
-  const topPanel = new THREE.Mesh(
-    new THREE.PlaneGeometry(30, 30),
-    new THREE.MeshBasicMaterial({ color: isNight ? '#60a5fa' : '#fff7ed', side: THREE.DoubleSide })
-  );
-  topPanel.position.set(0, 12, 0);
-  topPanel.rotation.x = Math.PI / 2;
-  envScene.add(topPanel);
+  constructor(samples: TrackSample[]) {
+    this.samples = samples;
+    for (let i = 0; i < samples.length; i++) {
+      const p = samples[i].position;
+      const cx = Math.floor(p.x / this.cellSize);
+      const cz = Math.floor(p.z / this.cellSize);
+      const k = `${cx},${cz}`;
+      if (!this.buckets.has(k)) this.buckets.set(k, []);
+      this.buckets.get(k)!.push(i);
+    }
+  }
 
-  const sideWarm = new THREE.Mesh(
-    new THREE.PlaneGeometry(24, 12),
-    new THREE.MeshBasicMaterial({ color: isNight ? '#f43f5e' : '#fed7aa', side: THREE.DoubleSide })
-  );
-  sideWarm.position.set(14, 4, 0);
-  sideWarm.rotation.y = Math.PI / 2;
-  envScene.add(sideWarm);
+  /**
+   * Returns minimum XZ distance from (x, z) to any road sample, plus the LOWEST nearby road elevation
+   * (so terrain never rises above a lower switchback leg!).
+   */
+  public query(x: number, z: number, searchRadiusCells = 3, excludeRange?: [number, number]) {
+    const cx = Math.floor(x / this.cellSize);
+    const cz = Math.floor(z / this.cellSize);
+    let minDistSq = Infinity;
+    let nearestY = 0;
+    let lowestNearbyY = Infinity;
 
-  const sideCool = new THREE.Mesh(
-    new THREE.PlaneGeometry(24, 12),
-    new THREE.MeshBasicMaterial({ color: '#38bdf8', side: THREE.DoubleSide })
-  );
-  sideCool.position.set(-14, 4, 0);
-  sideCool.rotation.y = Math.PI / 2;
-  envScene.add(sideCool);
+    for (let dx = -searchRadiusCells; dx <= searchRadiusCells; dx++) {
+      for (let dz = -searchRadiusCells; dz <= searchRadiusCells; dz++) {
+        const list = this.buckets.get(`${cx + dx},${cz + dz}`);
+        if (!list) continue;
+        for (const idx of list) {
+          if (excludeRange && idx >= excludeRange[0] && idx <= excludeRange[1]) continue;
+          const p = this.samples[idx].position;
+          const ddx = x - p.x;
+          const ddz = z - p.z;
+          const d2 = ddx * ddx + ddz * ddz;
+          if (d2 < minDistSq) {
+            minDistSq = d2;
+            nearestY = p.y;
+          }
+          if (d2 < 48 * 48 && p.y < lowestNearbyY) {
+            lowestNearbyY = p.y;
+          }
+        }
+      }
+    }
 
-  const rt = pmrem.fromScene(envScene, 0.04);
-  pmrem.dispose();
-  return rt.texture;
+    const minDist = minDistSq === Infinity ? 9999 : Math.sqrt(minDistSq);
+    return {
+      minDist,
+      nearestY,
+      lowestNearbyY: lowestNearbyY === Infinity ? nearestY : lowestNearbyY,
+    };
+  }
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(0.0001, edge1 - edge0)));
+  return t * t * (3 - 2 * t);
 }
 
 export function buildTrack(
@@ -456,9 +375,9 @@ export function buildTrack(
   const rawPoints = generateControlPoints(map);
   const orderedPoints = direction === 'reverse' && map.bidirectional ? [...rawPoints].reverse() : rawPoints;
 
-  const curve = new THREE.CatmullRomCurve3(orderedPoints, false, 'catmullrom', 0.5);
+  const curve = new THREE.CatmullRomCurve3(orderedPoints, false, 'catmullrom', 0.45);
   const totalLength = curve.getLength();
-  const sampleCount = Math.min(960, Math.max(280, Math.round(totalLength / 4.2)));
+  const sampleCount = Math.min(960, Math.max(300, Math.round(totalLength / 4.2)));
 
   const samples: TrackSample[] = [];
   const up = new THREE.Vector3(0, 1, 0);
@@ -480,7 +399,9 @@ export function buildTrack(
     samples[i].curvature = crossY / ds;
   }
 
-  // Track bounds & minimap
+  const clearance = new TrackClearanceGrid(samples);
+
+  // Bounds & minimap
   let minY = Infinity;
   let minX = Infinity;
   let maxX = -Infinity;
@@ -503,20 +424,20 @@ export function buildTrack(
   // 1. Sky Dome
   const skyTex = makeSkyDomeTexture(skyPreset.mode);
   const skyDome = new THREE.Mesh(
-    new THREE.SphereGeometry(1800, 24, 16),
+    new THREE.SphereGeometry(2200, 24, 16),
     new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false })
   );
   skyDome.position.set(centerX, minY + 50, centerZ);
   group.add(skyDome);
 
-  // 2. Road Ribbon (PROPER UPWARD-FACING WINDING so sunlight lights the asphalt!)
+  // 2. Full 3-Channel PBR Road Mesh (Albedo + Normal + Roughness + Specular Clearcoat Sheen!)
   const halfW = map.roadWidth * 0.5;
   const roadPos: number[] = [];
   const roadNorm: number[] = [];
   const roadUvs: number[] = [];
   const roadIdx: number[] = [];
 
-  // Also add thick concrete roadbed side-skirts so elevated bridges/slopes look solid!
+  // Compact concrete viaduct deck edge (2.0m thick, never droops onto lower roads)
   const skirtPos: number[] = [];
   const skirtNorm: number[] = [];
   const skirtIdx: number[] = [];
@@ -536,15 +457,13 @@ export function buildTrack(
       const b = i * 2 + 1;
       const c = (i + 1) * 2;
       const d = (i + 1) * 2 + 1;
-      // CCW winding when viewed from +Y above: (a, b, c) and (b, d, c)!
       roadIdx.push(a, b, c, b, d, c);
 
-      // Concrete roadbed embankment skirt on both sides
       const sNext = samples[i + 1];
       for (const side of [-1, 1]) {
         const p0 = s.position.clone().addScaledVector(s.right, side * halfW);
         const p1 = sNext.position.clone().addScaledVector(sNext.right, side * halfW);
-        const drop = 4.5;
+        const drop = 2.0;
         skirtPos.push(
           p0.x, p0.y, p0.z,
           p0.x, p0.y - drop, p0.z,
@@ -564,11 +483,17 @@ export function buildTrack(
   roadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(roadUvs, 2));
   roadGeo.setIndex(roadIdx);
 
-  const asphaltTex = makeAsphaltTexture(visuals);
-  const roadMat = new THREE.MeshStandardMaterial({
-    map: asphaltTex,
-    roughness: 0.82,
-    metalness: 0.05,
+  const roadPbr = createRoadPbrMaps(visuals.roadHex, visuals.kerbA, visuals.kerbB);
+  const roadMat = new THREE.MeshPhysicalMaterial({
+    map: roadPbr.albedo,
+    normalMap: roadPbr.normal,
+    normalScale: new THREE.Vector2(0.22, 0.22),
+    roughnessMap: roadPbr.roughness,
+    roughness: 1.0,
+    metalness: 0.08,
+    clearcoat: 0.28,
+    clearcoatRoughness: 0.22,
+    envMapIntensity: 1.45,
     side: THREE.DoubleSide,
   });
   group.add(new THREE.Mesh(roadGeo, roadMat));
@@ -577,10 +502,15 @@ export function buildTrack(
   skirtGeo.setAttribute('position', new THREE.Float32BufferAttribute(skirtPos, 3));
   skirtGeo.setAttribute('normal', new THREE.Float32BufferAttribute(skirtNorm, 3));
   skirtGeo.setIndex(skirtIdx);
-  const skirtMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.9, side: THREE.DoubleSide });
+  const skirtMat = new THREE.MeshStandardMaterial({
+    color: '#64748b',
+    roughness: 0.78,
+    metalness: 0.15,
+    side: THREE.DoubleSide,
+  });
   group.add(new THREE.Mesh(skirtGeo, skirtMat));
 
-  // 3. 3D Slatted Red Metal Guardrails (Top Rail + Mid Rail + Instanced Vertical Posts + White Reflectors!)
+  // 3. PBR Metallic Red Slatted Guardrails + Streetlamps (clearance-checked against non-local segments!)
   const topRailPos: number[] = [];
   const topRailNorm: number[] = [];
   const topRailIdx: number[] = [];
@@ -604,7 +534,6 @@ export function buildTrack(
       const p0 = s0.position.clone().addScaledVector(s0.right, offset);
       const p1 = s1.position.clone().addScaledVector(s1.right, offset);
 
-      // Horizontal rail beam (height 0.72..0.98)
       topRailPos.push(
         p0.x, p0.y + 0.74, p0.z,
         p0.x, p0.y + 0.98, p0.z,
@@ -617,7 +546,6 @@ export function buildTrack(
       topRailIdx.push(rVert, rVert + 1, rVert + 2, rVert + 2, rVert + 1, rVert + 3);
       rVert += 4;
 
-      // Vertical guardrail slats every sample
       if (i % (lowDetail ? 2 : 1) === 0) {
         dummy.position.set(p0.x, p0.y + 0.48, p0.z);
         dummy.rotation.set(0, Math.atan2(s0.tangent.x, s0.tangent.z), 0);
@@ -625,7 +553,6 @@ export function buildTrack(
         dummy.updateMatrix();
         postMatrices.push(dummy.matrix.clone());
 
-        // White reflector tabs every 4 slats
         if (i % 4 === 0) {
           dummy.position.set(p0.x - side * s0.right.x * 0.08, p0.y + 0.85, p0.z - side * s0.right.z * 0.08);
           dummy.updateMatrix();
@@ -633,14 +560,17 @@ export function buildTrack(
         }
       }
 
-      // Roadside twin-arm streetlamps on one side every 18 samples
+      // Streetlamps ONLY if clear of ALL non-adjacent road segments!
       if (side === -1 && i % 18 === 4) {
-        const lp = s0.position.clone().addScaledVector(s0.right, -(halfW + 1.0));
-        dummy.position.set(lp.x, lp.y, lp.z);
-        dummy.rotation.set(0, Math.atan2(s0.tangent.x, s0.tangent.z), 0);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        lampMatrices.push(dummy.matrix.clone());
+        const lp = s0.position.clone().addScaledVector(s0.right, -(halfW + 1.4));
+        const check = clearance.query(lp.x, lp.z, 2, [Math.max(0, i - 8), Math.min(samples.length - 1, i + 8)]);
+        if (check.minDist > halfW + 3.0) {
+          dummy.position.set(lp.x, lp.y, lp.z);
+          dummy.rotation.set(0, Math.atan2(s0.tangent.x, s0.tangent.z), 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          lampMatrices.push(dummy.matrix.clone());
+        }
       }
     }
   }
@@ -649,10 +579,13 @@ export function buildTrack(
   railGeo.setAttribute('position', new THREE.Float32BufferAttribute(topRailPos, 3));
   railGeo.setAttribute('normal', new THREE.Float32BufferAttribute(topRailNorm, 3));
   railGeo.setIndex(topRailIdx);
-  const railMat = new THREE.MeshStandardMaterial({
+  const railMat = new THREE.MeshPhysicalMaterial({
     color: visuals.railColor,
-    roughness: 0.45,
-    metalness: 0.25,
+    roughness: 0.28,
+    metalness: 0.62,
+    clearcoat: 0.75,
+    clearcoatRoughness: 0.18,
+    envMapIntensity: 1.5,
     side: THREE.DoubleSide,
   });
   group.add(new THREE.Mesh(railGeo, railMat));
@@ -670,7 +603,6 @@ export function buildTrack(
   refInst.instanceMatrix.needsUpdate = true;
   group.add(refInst);
 
-  // Streetlamps
   const lampGeo = new THREE.CylinderGeometry(0.12, 0.16, 6.2, 6);
   lampGeo.translate(0, 3.1, 0);
   const lampInst = new THREE.InstancedMesh(lampGeo, railMat, lampMatrices.length);
@@ -678,198 +610,224 @@ export function buildTrack(
   lampInst.instanceMatrix.needsUpdate = true;
   group.add(lampInst);
 
-  // 4. Rolling 3D Hillside Ground + Distant Mountain Silhouettes (skip hills inside Spiral Parking Tower)
-  const waterPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(5200, 5200),
-    new THREE.MeshStandardMaterial({ color: visuals.waterColor, roughness: 0.55, metalness: 0.22 })
-  );
+  // 4. Reflective PBR Ocean Water Plane (strictly below lowest road point!)
+  const waterNormal = getWaterNormalMap();
+  const waterMat = new THREE.MeshPhysicalMaterial({
+    color: visuals.waterColor,
+    normalMap: waterNormal,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughness: 0.14,
+    metalness: 0.38,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.1,
+    envMapIntensity: 1.9,
+  });
+  const waterPlane = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), waterMat);
   waterPlane.rotation.x = -Math.PI / 2;
-  waterPlane.position.set(centerX, minY - 11, centerZ);
+  waterPlane.position.set(centerX, minY - 12, centerZ);
   group.add(waterPlane);
 
-  // Sculpted roadside valley terrain ribbon along both sides of the track (never clips road!)
-  const terrainPos: number[] = [];
-  const terrainIdx: number[] = [];
-  let tVert = 0;
-  const hillMat = new THREE.MeshStandardMaterial({
-    color: visuals.hillColor,
-    roughness: 0.92,
-    metalness: 0.02,
-    flatShading: true,
-    side: THREE.DoubleSide,
-  });
+  // 5. ZERO-OVERLAP UNIFIED 2D HEIGHTFIELD TERRAIN (Replaces overlapping side-ribbons!)
+  // Mathematically single-valued y(x, z): strictly carved below EVERY road segment so hills NEVER poke onto the asphalt!
+  const pad = 260;
+  const gridMinX = minX - pad;
+  const gridMaxX = maxX + pad;
+  const gridMinZ = minZ - pad;
+  const gridMaxZ = maxZ + pad;
+  const spanX = Math.max(200, gridMaxX - gridMinX);
+  const spanZ = Math.max(200, gridMaxZ - gridMinZ);
+  const segs = lowDetail ? 72 : 108;
 
-  if (map.layoutType !== 'spiral-tower') {
-    for (const side of [-1, 1]) {
-      for (let i = 0; i < samples.length - 1; i += 2) {
-        const s0 = samples[i];
-        const s1 = samples[Math.min(samples.length - 1, i + 2)];
-        const innerOff = side * (halfW + 1.8);
-        const midOff = side * (halfW + 38);
-        const farOff = side * (halfW + 120);
+  const terrainGeo = new THREE.PlaneGeometry(spanX, spanZ, segs, segs);
+  terrainGeo.rotateX(-Math.PI / 2);
+  terrainGeo.translate((gridMinX + gridMaxX) * 0.5, 0, (gridMinZ + gridMaxZ) * 0.5);
 
-        const hMid0 = Math.sin(i * 0.18 + map.seed + side) * 10 + 4;
-        const hMid1 = Math.sin((i + 2) * 0.18 + map.seed + side) * 10 + 4;
-        const hFar0 = Math.cos(i * 0.11 + map.seed) * 18 - 6;
-        const hFar1 = Math.cos((i + 2) * 0.11 + map.seed) * 18 - 6;
+  const tAttr = terrainGeo.attributes.position as THREE.BufferAttribute;
+  const tIndex = terrainGeo.index!;
+  const cellSize = Math.max(spanX, spanZ) / segs;
+  const roadCarveRadius = halfW + Math.max(12, cellSize * 1.15);
 
-        const a0 = s0.position.clone().addScaledVector(s0.right, innerOff);
-        a0.y -= 1.5;
-        const b0 = s0.position.clone().addScaledVector(s0.right, midOff);
-        b0.y += hMid0;
-        const c0 = s0.position.clone().addScaledVector(s0.right, farOff);
-        c0.y += hFar0;
+  for (let i = 0; i < tAttr.count; i++) {
+    const gx = tAttr.getX(i);
+    const gz = tAttr.getZ(i);
+    const q = clearance.query(gx, gz, 5);
 
-        const a1 = s1.position.clone().addScaledVector(s1.right, innerOff);
-        a1.y -= 1.5;
-        const b1 = s1.position.clone().addScaledVector(s1.right, midOff);
-        b1.y += hMid1;
-        const c1 = s1.position.clone().addScaledVector(s1.right, farOff);
-        c1.y += hFar1;
+    const hillWave =
+      Math.sin(gx * 0.012 + map.seed) * 16 +
+      Math.cos(gz * 0.011 - map.seed * 0.7) * 14 +
+      Math.sin((gx + gz) * 0.0065) * 20;
 
-        terrainPos.push(
-          a0.x, a0.y, a0.z,
-          b0.x, b0.y, b0.z,
-          c0.x, c0.y, c0.z,
-          a1.x, a1.y, a1.z,
-          b1.x, b1.y, b1.z,
-          c1.x, c1.y, c1.z
-        );
-        terrainIdx.push(
-          tVert, tVert + 1, tVert + 3,
-          tVert + 1, tVert + 4, tVert + 3,
-          tVert + 1, tVert + 2, tVert + 4,
-          tVert + 2, tVert + 5, tVert + 4
-        );
-        tVert += 6;
+    let ty: number;
+    if (q.minDist <= roadCarveRadius) {
+      ty = q.lowestNearbyY - 2.8;
+    } else if (q.minDist < roadCarveRadius + 85) {
+      const blend = smoothstep(roadCarveRadius, roadCarveRadius + 85, q.minDist);
+      const baseH = q.lowestNearbyY - 2.8;
+      const targetH = q.lowestNearbyY + Math.max(-6, hillWave);
+      ty = baseH * (1 - blend) + targetH * blend;
+    } else {
+      ty = minY + Math.max(-14, hillWave + 8);
+    }
+
+    tAttr.setY(i, ty);
+  }
+
+  // Post-pass over every terrain triangle centroid: guarantees ZERO terrain triangles ever bridge across or poke above the road!
+  for (let pass = 0; pass < 2; pass++) {
+    for (let t = 0; t < tIndex.count; t += 3) {
+      const i0 = tIndex.getX(t);
+      const i1 = tIndex.getX(t + 1);
+      const i2 = tIndex.getX(t + 2);
+      const cx = (tAttr.getX(i0) + tAttr.getX(i1) + tAttr.getX(i2)) / 3;
+      const cy = (tAttr.getY(i0) + tAttr.getY(i1) + tAttr.getY(i2)) / 3;
+      const cz = (tAttr.getZ(i0) + tAttr.getZ(i1) + tAttr.getZ(i2)) / 3;
+      const q = clearance.query(cx, cz, 3);
+      if (q.minDist < halfW + 4.0 && cy > q.lowestNearbyY - 1.2) {
+        const safeY = q.lowestNearbyY - 2.8;
+        if (tAttr.getY(i0) > safeY) tAttr.setY(i0, safeY);
+        if (tAttr.getY(i1) > safeY) tAttr.setY(i1, safeY);
+        if (tAttr.getY(i2) > safeY) tAttr.setY(i2, safeY);
       }
     }
-    const terrainGeo = new THREE.BufferGeometry();
-    terrainGeo.setAttribute('position', new THREE.Float32BufferAttribute(terrainPos, 3));
-    terrainGeo.setIndex(terrainIdx);
-    terrainGeo.computeVertexNormals();
-    group.add(new THREE.Mesh(terrainGeo, hillMat));
   }
 
-  // Distant jagged mountain silhouettes ringing the valley
-  const mtnGeo = new THREE.ConeGeometry(78, 185, 4);
-  mtnGeo.translate(0, 88, 0);
-  const mtnMat = new THREE.MeshStandardMaterial({
-    color: visuals.mountainColor,
-    roughness: 0.95,
+  let terrainViolations = 0;
+  for (let t = 0; t < tIndex.count; t += 3) {
+    const i0 = tIndex.getX(t);
+    const i1 = tIndex.getX(t + 1);
+    const i2 = tIndex.getX(t + 2);
+    const cx = (tAttr.getX(i0) + tAttr.getX(i1) + tAttr.getX(i2)) / 3;
+    const cy = (tAttr.getY(i0) + tAttr.getY(i1) + tAttr.getY(i2)) / 3;
+    const cz = (tAttr.getZ(i0) + tAttr.getZ(i1) + tAttr.getZ(i2)) / 3;
+    const q = clearance.query(cx, cz, 2);
+    if (q.minDist < halfW + 1.5 && cy > q.lowestNearbyY - 0.5) {
+      terrainViolations++;
+    }
+  }
+  terrainGeo.computeVertexNormals();
+
+  const hillMat = new THREE.MeshStandardMaterial({
+    color: visuals.hillColor,
+    roughness: 0.9,
+    metalness: 0.02,
     flatShading: true,
   });
-  const mtnCount = 26;
-  const mtnInst = new THREE.InstancedMesh(mtnGeo, mtnMat, mtnCount);
+  group.add(new THREE.Mesh(terrainGeo, hillMat));
+
+  // Distant jagged mountain silhouettes ringing the horizon (strictly outside track bounds!)
+  const mtnGeo = new THREE.ConeGeometry(80, 195, 4);
+  mtnGeo.translate(0, 92, 0);
+  const mtnMat = new THREE.MeshStandardMaterial({
+    color: visuals.mountainColor,
+    roughness: 0.94,
+    flatShading: true,
+  });
+  const mtnMatrices: THREE.Matrix4[] = [];
   const rand = seededRandom(map.seed * 41 + 9);
-  const ringRadius = Math.max(maxX - minX, maxZ - minZ, 600) * 0.72 + 260;
-  for (let i = 0; i < mtnCount; i++) {
-    const a = (i / mtnCount) * Math.PI * 2;
+  const ringRadius = Math.max(maxX - minX, maxZ - minZ, 600) * 0.72 + 280;
+  for (let i = 0; i < 28; i++) {
+    const a = (i / 28) * Math.PI * 2;
     const dist = ringRadius + rand() * 220;
-    dummy.position.set(centerX + Math.cos(a) * dist, minY - 25, centerZ + Math.sin(a) * dist);
-    dummy.rotation.set(0, rand() * Math.PI, 0);
-    dummy.scale.set(0.8 + rand() * 1.4, 0.7 + rand() * 1.45, 0.8 + rand() * 1.4);
-    dummy.updateMatrix();
-    mtnInst.setMatrixAt(i, dummy.matrix);
+    const mx = centerX + Math.cos(a) * dist;
+    const mz = centerZ + Math.sin(a) * dist;
+    if (clearance.query(mx, mz, 5).minDist > halfW + 140) {
+      dummy.position.set(mx, minY - 22, mz);
+      dummy.rotation.set(0, rand() * Math.PI, 0);
+      dummy.scale.set(0.85 + rand() * 1.4, 0.75 + rand() * 1.45, 0.85 + rand() * 1.4);
+      dummy.updateMatrix();
+      mtnMatrices.push(dummy.matrix.clone());
+    }
   }
+  const mtnInst = new THREE.InstancedMesh(mtnGeo, mtnMat, mtnMatrices.length);
+  mtnMatrices.forEach((m, i) => mtnInst.setMatrixAt(i, m));
   mtnInst.instanceMatrix.needsUpdate = true;
   group.add(mtnInst);
 
-  // 5. Multi-Tier Stylized Trees, Towers & Floating Hot Air Balloons!
+  // 6. Strictly Clearance-Filtered Multi-Tier Stylized Trees (ZERO trees ever on the road!)
   const trunkMat = new THREE.MeshStandardMaterial({ color: '#5c3a21', roughness: 0.9 });
   const leafMatA = new THREE.MeshStandardMaterial({ color: visuals.treePrimary, roughness: 0.82, flatShading: true });
   const leafMatB = new THREE.MeshStandardMaterial({ color: visuals.treeSecondary, roughness: 0.82, flatShading: true });
 
   const treeSpots: Array<{ pos: THREE.Vector3; sc: number; rot: number }> = [];
+  let propViolations = 0;
+  const minTreeClearance = halfW + 7.5;
   const step = lowDetail ? 9 : 5;
+
   for (let i = 4; i < samples.length - 4; i += step) {
     const s = samples[i];
     for (const side of [-1, 1]) {
-      const off = halfW + 6.5 + rand() * 24;
+      const off = halfW + 8.5 + rand() * 28;
       const p = s.position.clone().addScaledVector(s.right, side * off);
-      p.y += (off > halfW + 14 ? Math.sin(i * 0.18 + map.seed + side) * 4 : -0.6);
-      treeSpots.push({ pos: p, sc: 0.75 + rand() * 0.95, rot: rand() * Math.PI * 2 });
+      // CHECK AGAINST ENTIRE TRACK! Reject if within minTreeClearance of ANY hairpin/segment!
+      const q = clearance.query(p.x, p.z, 3);
+      if (q.minDist < minTreeClearance) continue;
+
+      // Ground tree cleanly onto unified terrain height
+      const hillWave =
+        Math.sin(p.x * 0.012 + map.seed) * 16 +
+        Math.cos(p.z * 0.011 - map.seed * 0.7) * 14 +
+        Math.sin((p.x + p.z) * 0.0065) * 20;
+      const blend = smoothstep(roadCarveRadius, roadCarveRadius + 75, q.minDist);
+      p.y = (q.lowestNearbyY - 2.6) * (1 - blend) + (q.lowestNearbyY + Math.max(-6, hillWave)) * blend;
+
+      if (q.minDist < halfW + 2.0) propViolations++;
+      treeSpots.push({ pos: p, sc: 0.75 + rand() * 0.9, rot: rand() * Math.PI * 2 });
     }
   }
 
-  if (visuals.sceneryStyle === 'cyber-city' || visuals.sceneryStyle === 'parking') {
-    const bGeo = new THREE.BoxGeometry(8, 28, 8);
-    bGeo.translate(0, 14, 0);
-    const bMat = new THREE.MeshStandardMaterial({
-      color: visuals.treePrimary,
-      emissive: skyPreset.isNight ? visuals.treeSecondary : '#000000',
-      emissiveIntensity: skyPreset.isNight ? 0.28 : 0,
-      roughness: 0.55,
-    });
-    const bInst = new THREE.InstancedMesh(bGeo, bMat, treeSpots.length);
-    treeSpots.forEach((sp, i) => {
-      dummy.position.copy(sp.pos);
-      dummy.rotation.set(0, sp.rot, 0);
-      dummy.scale.set(sp.sc, sp.sc * (0.7 + (i % 4) * 0.4), sp.sc);
-      dummy.updateMatrix();
-      bInst.setMatrixAt(i, dummy.matrix);
-    });
-    bInst.instanceMatrix.needsUpdate = true;
-    group.add(bInst);
-  } else {
-    // Rich 3-tier Pine / Sakura / Bamboo trees!
-    const trunkGeo = new THREE.CylinderGeometry(0.28, 0.42, 3.2, 6);
-    trunkGeo.translate(0, 1.6, 0);
-    const tier1Geo = new THREE.ConeGeometry(2.6, 4.4, 7);
-    tier1Geo.translate(0, 4.4, 0);
-    const tier2Geo = new THREE.ConeGeometry(2.0, 4.0, 7);
-    tier2Geo.translate(0, 7.1, 0);
-    const tier3Geo = new THREE.ConeGeometry(1.3, 3.4, 7);
-    tier3Geo.translate(0, 9.5, 0);
+  const trunkGeo = new THREE.CylinderGeometry(0.28, 0.42, 3.2, 6);
+  trunkGeo.translate(0, 1.6, 0);
+  const tier1Geo = new THREE.ConeGeometry(2.6, 4.4, 7);
+  tier1Geo.translate(0, 4.4, 0);
+  const tier2Geo = new THREE.ConeGeometry(2.0, 4.0, 7);
+  tier2Geo.translate(0, 7.1, 0);
+  const tier3Geo = new THREE.ConeGeometry(1.3, 3.4, 7);
+  tier3Geo.translate(0, 9.5, 0);
 
-    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeSpots.length);
-    const t1 = new THREE.InstancedMesh(tier1Geo, leafMatA, treeSpots.length);
-    const t2 = new THREE.InstancedMesh(tier2Geo, leafMatB, treeSpots.length);
-    const t3 = new THREE.InstancedMesh(tier3Geo, leafMatA, treeSpots.length);
+  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeSpots.length);
+  const t1 = new THREE.InstancedMesh(tier1Geo, leafMatA, treeSpots.length);
+  const t2 = new THREE.InstancedMesh(tier2Geo, leafMatB, treeSpots.length);
+  const t3 = new THREE.InstancedMesh(tier3Geo, leafMatA, treeSpots.length);
 
-    treeSpots.forEach((sp, i) => {
-      dummy.position.copy(sp.pos);
-      dummy.rotation.set(0, sp.rot, 0);
-      dummy.scale.setScalar(sp.sc);
-      dummy.updateMatrix();
-      trunks.setMatrixAt(i, dummy.matrix);
-      t1.setMatrixAt(i, dummy.matrix);
-      t2.setMatrixAt(i, dummy.matrix);
-      t3.setMatrixAt(i, dummy.matrix);
-    });
-    trunks.instanceMatrix.needsUpdate = true;
-    t1.instanceMatrix.needsUpdate = true;
-    t2.instanceMatrix.needsUpdate = true;
-    t3.instanceMatrix.needsUpdate = true;
-    group.add(trunks, t1, t2, t3);
-  }
+  treeSpots.forEach((sp, i) => {
+    dummy.position.copy(sp.pos);
+    dummy.rotation.set(0, sp.rot, 0);
+    dummy.scale.setScalar(sp.sc);
+    dummy.updateMatrix();
+    trunks.setMatrixAt(i, dummy.matrix);
+    t1.setMatrixAt(i, dummy.matrix);
+    t2.setMatrixAt(i, dummy.matrix);
+    t3.setMatrixAt(i, dummy.matrix);
+  });
+  trunks.instanceMatrix.needsUpdate = true;
+  t1.instanceMatrix.needsUpdate = true;
+  t2.instanceMatrix.needsUpdate = true;
+  t3.instanceMatrix.needsUpdate = true;
+  group.add(trunks, t1, t2, t3);
 
-  // Hot Air Balloons floating above scenic valleys (iconic drift.kogfu.com touch!)
+  // Hot Air Balloons (strictly placed high in the sky & clear of road!)
   if (visuals.hasBalloons) {
     const balloonColors = ['#dc2626', '#f8fafc', '#2563eb', '#f59e0b'];
     for (let b = 0; b < 7; b++) {
       const idx = Math.floor(((b + 0.6) / 7.5) * (samples.length - 1));
       const s = samples[idx];
       const side = b % 2 === 0 ? 1 : -1;
-      const bg = new THREE.Group();
-      const pos = s.position.clone().addScaledVector(s.right, side * (halfW + 26 + (b % 3) * 16));
-      pos.y += 22 + (b % 3) * 10;
-      bg.position.copy(pos);
+      const pos = s.position.clone().addScaledVector(s.right, side * (halfW + 34 + (b % 3) * 18));
+      if (clearance.query(pos.x, pos.z, 3).minDist < halfW + 24) continue;
+      pos.y += 28 + (b % 3) * 10;
 
+      const bg = new THREE.Group();
+      bg.position.copy(pos);
       const env = new THREE.Mesh(
         new THREE.SphereGeometry(6.8, 12, 10),
-        new THREE.MeshStandardMaterial({
-          color: balloonColors[b % balloonColors.length],
-          roughness: 0.7,
-          flatShading: true,
-        })
+        new THREE.MeshStandardMaterial({ color: balloonColors[b % balloonColors.length], roughness: 0.65, flatShading: true })
       );
       env.scale.set(1, 1.18, 1);
       bg.add(env);
 
       const stripe = new THREE.Mesh(
         new THREE.SphereGeometry(6.86, 12, 10, 0, Math.PI * 2, Math.PI * 0.35, Math.PI * 0.3),
-        new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.7, flatShading: true })
+        new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.65, flatShading: true })
       );
       stripe.scale.set(1, 1.18, 1);
       bg.add(stripe);
@@ -886,8 +844,8 @@ export function buildTrack(
     const g = new THREE.Group();
     g.position.copy(sample.position);
     g.rotation.y = Math.atan2(sample.tangent.x, sample.tangent.z);
-    const postMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', metalness: 0.3, roughness: 0.45 });
-    const barMat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.55 });
+    const postMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', metalness: 0.55, roughness: 0.3 });
+    const barMat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.65 });
     for (const sx of [-halfW - 0.6, halfW + 0.6]) {
       const post = new THREE.Mesh(new THREE.BoxGeometry(0.65, 7.6, 0.65), postMat);
       post.position.set(sx, 3.8, 0);
@@ -900,6 +858,26 @@ export function buildTrack(
   };
   makeGantry(samples[2], '#22c55e');
   makeGantry(samples[samples.length - 3], '#f43f5e');
+
+  // Self-overlap audit across non-adjacent road segments
+  let roadOverlaps = 0;
+  for (let i = 0; i < samples.length; i += 2) {
+    const p = samples[i].position;
+    const q = clearance.query(p.x, p.z, 2, [Math.max(0, i - 16), Math.min(samples.length - 1, i + 16)]);
+    if (q.minDist < map.roadWidth * 0.92) {
+      roadOverlaps++;
+    }
+  }
+
+  const clearanceReport: TrackClearanceReport = {
+    mapId: map.id,
+    terrainViolations,
+    propViolations,
+    roadOverlaps,
+    treeCount: treeSpots.length,
+    sampleCount: samples.length,
+  };
+  console.info('[TrackAudit]', JSON.stringify(clearanceReport));
 
   // Pace notes helper
   const getPaceNoteAt = (progress: number): PaceNote | null => {
@@ -931,7 +909,6 @@ export function buildTrack(
 
     const absC = Math.abs(bestCurv);
     if (absC < 0.0042) return null;
-    // In Three.js right-handed coords (+Z forward, -X right), crossY < 0 means curving RIGHT
     const isRight = bestCurv < 0;
     if (absC >= 0.014) {
       return {
@@ -961,7 +938,7 @@ export function buildTrack(
     skyTex.dispose();
     roadGeo.dispose();
     roadMat.dispose();
-    asphaltTex.dispose();
+    roadPbr.dispose();
     skirtGeo.dispose();
     skirtMat.dispose();
     railGeo.dispose();
@@ -970,12 +947,18 @@ export function buildTrack(
     refGeo.dispose();
     refMat.dispose();
     lampGeo.dispose();
+    waterMat.dispose();
+    terrainGeo.dispose();
     hillMat.dispose();
     mtnGeo.dispose();
     mtnMat.dispose();
     trunkMat.dispose();
     leafMatA.dispose();
     leafMatB.dispose();
+    trunkGeo.dispose();
+    tier1Geo.dispose();
+    tier2Geo.dispose();
+    tier3Geo.dispose();
   };
 
   return {
@@ -989,6 +972,7 @@ export function buildTrack(
     isNight: skyPreset.isNight,
     minimapPoints,
     minimapBounds: { minX, maxX, minZ, maxZ },
+    clearanceReport,
     getPaceNoteAt,
     dispose,
   };

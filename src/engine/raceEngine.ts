@@ -4,8 +4,8 @@ import { getFlameById, getLiveryById } from '../data/customization';
 import { QualityMode, RaceConfig, RaceHudState } from '../types/game';
 import { audioSynth } from './audioSynth';
 import { buildCarRig, CarRig } from './carBuilder';
+import { buildRichEnvironmentMap } from './pbrTextures';
 import {
-  buildEnvironmentReflection,
   buildTrack,
   BuiltTrack,
   getSkyAndLightPreset,
@@ -172,7 +172,7 @@ export class RaceEngine {
     const skyPreset = getSkyAndLightPreset(config.timeOfDay, config.map.defaultTime);
     this.scene.background = skyPreset.sky;
     this.scene.fog = new THREE.Fog(skyPreset.fog.getHex(), 180, quality === 'ultra' ? 920 : 680);
-    this.envTex = buildEnvironmentReflection(this.renderer, skyPreset.isNight);
+    this.envTex = buildRichEnvironmentMap(this.renderer, skyPreset.mode);
     this.scene.environment = this.envTex;
 
     this.camera = new THREE.PerspectiveCamera(

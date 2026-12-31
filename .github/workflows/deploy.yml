@@ -29,6 +29,8 @@ jobs:
         run: npm ci
       - name: Fetch OpenStreetMap road geometry (Haruna & Tuen Mun Road)
         run: node scripts/fetch-osm-tracks.mjs || true
+      - name: Audit baked OSM tracks for zero jumps & overlaps
+        run: node scripts/audit-tracks.mjs
       - name: Build
         run: npm run build
       - name: Upload artifact

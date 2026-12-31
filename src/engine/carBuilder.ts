@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { CarConfig, ExhaustFlameConfig, LiveryConfig } from '../types/game';
 import { getLiveryTexture } from './liveryTexture';
+import { getCarFlakeNormalMap } from './pbrTextures';
 
 export interface CarRig {
   root: THREE.Group;
@@ -68,11 +69,9 @@ function getContactShadowTexture(): THREE.CanvasTexture {
 
 /**
  * Builds a sleek, realistic low-poly 3D JDM / sports car with:
- * - Sculpted side-profile extruded chassis & tapered greenhouse
- * - Translucent rear & front windows with modeled interior seats & headrests
- * - Multi-part taillight clusters, amber indicators, dual chrome exhausts, mirrors & antenna
- * - Soft contact shadow plane underneath so the car feels planted on the asphalt
- * - Optional drop-in GLB model replacement via public/models/cars/manifest.json
+ * - MeshPhysicalMaterial automotive clearcoat paint + metallic flake normal map
+ * - High-gloss reflective translucent glass with modeled interior seats
+ * - Multi-part taillight clusters, dual mirror-chrome exhausts & soft contact shadow
  */
 export function buildCarRig(
   car: CarConfig,
@@ -86,33 +85,47 @@ export function buildCarRig(
   root.add(bodyGroup);
 
   const bodyTex = getLiveryTexture(livery, car.defaultColor);
-  const paintMat = new THREE.MeshStandardMaterial({
+  const flakeNormal = getCarFlakeNormalMap();
+  const isMatte = livery.roughness > 0.7;
+
+  const paintMat = new THREE.MeshPhysicalMaterial({
     map: bodyTex,
-    metalness: Math.min(0.55, livery.metalness),
-    roughness: Math.max(0.18, livery.roughness),
-    envMapIntensity: 1.35,
+    normalMap: flakeNormal,
+    normalScale: new THREE.Vector2(0.18, 0.18),
+    metalness: isMatte ? 0.18 : Math.max(0.52, livery.metalness),
+    roughness: isMatte ? 0.75 : Math.min(0.26, livery.roughness),
+    clearcoat: isMatte ? 0.12 : 1.0,
+    clearcoatRoughness: isMatte ? 0.55 : 0.06,
+    reflectivity: 1.0,
+    envMapIntensity: 1.9,
   });
 
   const trimMat = new THREE.MeshStandardMaterial({
     color: '#1b1d24',
-    metalness: 0.3,
-    roughness: 0.65,
+    metalness: 0.4,
+    roughness: 0.52,
+    envMapIntensity: 1.1,
   });
 
-  const chromeMat = new THREE.MeshStandardMaterial({
-    color: '#e2e8f0',
-    metalness: 0.9,
-    roughness: 0.16,
-    envMapIntensity: 1.5,
+  const chromeMat = new THREE.MeshPhysicalMaterial({
+    color: '#f1f5f9',
+    metalness: 0.96,
+    roughness: 0.08,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+    envMapIntensity: 2.2,
   });
 
-  const glassMat = new THREE.MeshStandardMaterial({
-    color: '#28364a',
-    metalness: 0.45,
-    roughness: 0.12,
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: '#1e293b',
+    metalness: 0.18,
+    roughness: 0.04,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.03,
+    reflectivity: 1.0,
     transparent: true,
-    opacity: 0.56,
-    envMapIntensity: 1.6,
+    opacity: 0.62,
+    envMapIntensity: 2.4,
   });
 
   const interiorMat = new THREE.MeshStandardMaterial({

@@ -3,7 +3,7 @@ import { getCarById } from '../data/cars';
 import { getFlameById, getLiveryById } from '../data/customization';
 import { QualityMode } from '../types/game';
 import { buildCarRig, CarRig } from './carBuilder';
-import { buildEnvironmentReflection } from './trackGenerator';
+import { buildRichEnvironmentMap } from './pbrTextures';
 
 /**
  * Interactive 3D rotating showroom turntable used in the Lobby & Garage
@@ -14,6 +14,7 @@ export class LobbyShowcase {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
+  private envTex: THREE.Texture;
   private carRig: CarRig | null = null;
   private turntable: THREE.Group;
   private rafId: number | null = null;
@@ -39,11 +40,13 @@ export class LobbyShowcase {
     this.renderer.setPixelRatio(quality === 'ultra' ? Math.min(window.devicePixelRatio, 1.5) : 1);
     this.renderer.setSize(container.clientWidth || 640, container.clientHeight || 360);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.18;
     container.innerHTML = '';
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.environment = buildEnvironmentReflection(this.renderer, false);
+    this.envTex = buildRichEnvironmentMap(this.renderer, 'studio');
+    this.scene.environment = this.envTex;
     this.camera = new THREE.PerspectiveCamera(
       40,
       (container.clientWidth || 640) / Math.max(1, container.clientHeight || 360),
@@ -152,6 +155,7 @@ export class LobbyShowcase {
     window.removeEventListener('pointermove', this.boundMove);
     window.removeEventListener('pointerup', this.boundUp);
     this.carRig?.dispose();
+    this.envTex.dispose();
     this.renderer.dispose();
   }
 }
