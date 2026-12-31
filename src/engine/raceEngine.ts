@@ -1,10 +1,14 @@
 import * as THREE from 'three';
-import { getCarById } from '../data/cars';
+import {
+  AutomotiveEnvironmentHandle,
+  configureAutomotiveRenderer,
+  setupAutomotiveEnvironment,
+} from '../cars/automotiveEnvironment';
+import { buildClassicCarRig, ClassicCarRig, WheelSlotKey } from '../cars/carRigBuilder';
+import { CLASSIC_CARS, getCarById } from '../data/cars';
 import { getFlameById, getLiveryById } from '../data/customization';
 import { CameraMode, QualityMode, RaceConfig, RaceHudState } from '../types/game';
 import { audioSynth } from './audioSynth';
-import { buildCarRig, CarRig } from './carBuilder';
-import { buildRichEnvironmentMap } from './pbrTextures';
 import {
   buildTrack,
   BuiltTrack,
@@ -33,25 +37,52 @@ function lerpAngle(from: number, to: number, t: number): number {
   return wrapAngle(from + wrapAngle(to - from) * Math.min(1, Math.max(0, t)));
 }
 
+const WHEEL_ORDER: WheelSlotKey[] = ['fl', 'fr', 'rl', 'rr'];
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+const X_AXIS = new THREE.Vector3(1, 0, 0);
+
 export class RaceEngine {
   private container: HTMLElement;
   private config: RaceConfig;
   private quality: QualityMode;
+  private plateText: string;
+  private isNightOrWet: boolean;
   private callbacks: RaceTelemetryCallbacks;
 
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
-  private envTex: THREE.Texture;
+  private envHandle: AutomotiveEnvironmentHandle;
   private track: BuiltTrack;
-  private playerRig: CarRig;
-  private rivalRig: CarRig | null = null;
+  private playerRig: ClassicCarRig;
+  private rivalRig: ClassicCarRig | null = null;
 
   // Vehicle Dynamics & Tuning
   private dynamics = new VehicleDynamics();
   private tuning: VehicleTuning;
   private lastDyn: PhysicsStepOutput | null = null;
   private backfireFlashTimer = 0;
+  private wheelSpinAngle = 0;
+  private rivalWheelSpinAngle = 0;
+
+  // Pre-allocated Math Objects (kept strictly outside requestAnimationFrame to prevent GC spikes)
+  private readonly _chassisQuat = new THREE.Quaternion();
+  private readonly _rivalQuat = new THREE.Quaternion();
+  private readonly _wheelSteerQuat = new THREE.Quaternion();
+  private readonly _wheelSpinQuat = new THREE.Quaternion();
+  private readonly _rivalSpinQuat = new THREE.Quaternion();
+  private readonly _projPos = new THREE.Vector3();
+  private readonly _projTan = new THREE.Vector3();
+  private readonly _projRight = new THREE.Vector3();
+  private readonly _samplePos = new THREE.Vector3();
+  private readonly _sampleTan = new THREE.Vector3();
+  private readonly _sampleRight = new THREE.Vector3();
+  private readonly _clampedPos = new THREE.Vector3();
+  private readonly _vfxPos = new THREE.Vector3();
+  private readonly _rivalWorldPos = new THREE.Vector3();
+  private readonly _camDesiredPos = new THREE.Vector3();
+  private readonly _camLookTarget = new THREE.Vector3();
+  private readonly _shakeOffset = new THREE.Vector3();
 
   // Dynamic VFX Pools:
   // 1) Tire Smoke / Rain Water Spray
@@ -90,9 +121,12 @@ export class RaceEngine {
   private brakePressed = false;
   private nitroRequested = false;
   private cameraMode: CameraMode = 'chase';
+  private wheelDebugEnabled = false;
 
-  // Camera Dynamic Lag & FOV State
+  // Camera Dynamic Lag, Brake Pitch & Curb/Impact Shake State
   private camLagDist = 0; // Spring-damped longitudinal lag (+ when accelerating, - when braking!)
+  private camBrakePitch = 0; // Smooth forward pitch dip on hard braking
+  private camShakeIntensity = 0; // Decaying restrained camera shake on curb/wall contact
 
   // World-Space Position & Heading State
   private posX = 0;
@@ -147,27 +181,13 @@ export class RaceEngine {
   private boundKeyUp: (e: KeyboardEvent) => void;
   private boundResize: () => void;
 
-  constructor(
-    container: HTMLElement,
-    config: RaceConfig,
-    quality: QualityMode,
-    plateText: string,
-    callbacks: RaceTelemetryCallbacks
-  ) {
-    this.container = container;
-    this.config = config;
-    this.quality = quality;
-    this.callbacks = callbacks;
-
-    const isWet = config.weather === 'rain';
-    const car = getCarById(config.carId);
-    const up = config.upgrades;
-
-    // Derive vehicle tuning parameters from Car stats + 5 Upgrade slots
+  private computeTuningForCar(carId: string): VehicleTuning {
+    const car = getCarById(carId);
+    const up = this.config.upgrades;
     const baseTopKmh = 148 + (car.stats.topSpeed - 100) * 1.95;
     const topKmh = baseTopKmh * (1 + up.engine * 0.009);
     const massKg = 1240 * (1 + up.frame * 0.03);
-    this.tuning = {
+    return {
       maxSpeedMs: topKmh / 3.6,
       baseTorqueN: massKg * (13.8 + (car.stats.accel - 100) * 0.42) * (1 + up.engine * 0.025),
       cornerGrip: (1.02 + (car.stats.cornering - 100) * 0.015) * (1 + up.tires * 0.022),
@@ -177,34 +197,57 @@ export class RaceEngine {
       wallPenaltyMult: Math.max(0.55, 1.0 - up.underbody * 0.045),
       massKg,
     };
+  }
+
+  constructor(
+    container: HTMLElement,
+    config: RaceConfig,
+    quality: QualityMode,
+    plateText: string,
+    callbacks: RaceTelemetryCallbacks
+  ) {
+    this.container = container;
+    this.config = { ...config };
+    this.quality = quality;
+    this.plateText = plateText;
+    this.callbacks = callbacks;
+
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debugWheels')) {
+      this.wheelDebugEnabled = true;
+    }
+
+    const isWet = config.weather === 'rain';
+    const car = getCarById(config.carId);
+    const up = config.upgrades;
+
+    this.tuning = this.computeTuningForCar(config.carId);
     this.nitroChargeRate = 0.28 * (1 + up.tires * 0.025);
 
-    // WebGL Renderer
+    // WebGL Renderer configured for realistic automotive rendering (SRGB, ACESFilmic 1.05, PCFSoftShadowMap)
     this.renderer = new THREE.WebGLRenderer({
       antialias: quality === 'ultra',
       powerPreference: quality === 'ultra' ? 'high-performance' : 'low-power',
     });
     this.renderer.setPixelRatio(quality === 'ultra' ? Math.min(window.devicePixelRatio, 1.75) : 1.0);
     this.renderer.setSize(container.clientWidth || 800, container.clientHeight || 450);
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = isWet ? 1.06 : 1.14;
+    configureAutomotiveRenderer(this.renderer, isWet ? 1.02 : 1.05);
     container.innerHTML = '';
     container.appendChild(this.renderer.domElement);
 
-    // Scene, Environment IBL, Lighting & Fog
+    // Scene, One-Time PMREM Environment (public/env/track.hdr or RoomEnvironment fallback), Lighting & Fog
     this.scene = new THREE.Scene();
     const skyPreset = getSkyAndLightPreset(config.timeOfDay, config.map.defaultTime);
+    this.isNightOrWet = skyPreset.isNight || isWet;
     this.scene.background = isWet ? skyPreset.sky.clone().multiplyScalar(0.75) : skyPreset.sky;
     this.scene.fog = new THREE.Fog(
       isWet ? skyPreset.fog.clone().multiplyScalar(0.78).getHex() : skyPreset.fog.getHex(),
       isWet ? 120 : 180,
       quality === 'ultra' ? (isWet ? 620 : 920) : 540
     );
-    this.envTex = buildRichEnvironmentMap(this.renderer, skyPreset.mode);
-    this.scene.environment = this.envTex;
+    this.envHandle = setupAutomotiveEnvironment(this.renderer, this.scene);
 
     this.camera = new THREE.PerspectiveCamera(
-      60,
+      58,
       (container.clientWidth || 800) / Math.max(1, container.clientHeight || 450),
       0.25,
       2400
@@ -217,7 +260,10 @@ export class RaceEngine {
     );
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(skyPreset.sunColor, isWet ? skyPreset.sunIntensity * 0.72 : skyPreset.sunIntensity);
+    const sun = new THREE.DirectionalLight(
+      skyPreset.sunColor,
+      isWet ? skyPreset.sunIntensity * 0.72 : skyPreset.sunIntensity
+    );
     sun.position.set(160, 260, 120);
     this.scene.add(sun);
 
@@ -229,10 +275,10 @@ export class RaceEngine {
     this.track = buildTrack(config.map, config.direction, config.timeOfDay, quality === 'eco', isWet);
     this.scene.add(this.track.group);
 
-    // Build Player & Rival Car Rigs
+    // Build Player & Rival Classic Car Rigs via carRigBuilder
     const livery = getLiveryById(config.liveryId);
     const flame = getFlameById(config.flameId);
-    this.playerRig = buildCarRig(car, livery, flame, plateText, skyPreset.isNight || isWet);
+    this.playerRig = buildClassicCarRig(car, livery, flame, plateText, this.isNightOrWet);
     this.scene.add(this.playerRig.root);
 
     // Attach 3D Slipstream Wind Ribbons to Player Car
@@ -258,10 +304,11 @@ export class RaceEngine {
     }
 
     if (config.mode === 'solo') {
-      const rivalCar = getCarById(config.aiLevel >= 6 ? 'zhanshen' : config.aiLevel >= 3 ? 'qingsun' : 'bairen');
-      this.rivalRig = buildCarRig(
+      const rivalPool = CLASSIC_CARS.filter((c) => c.id !== car.id);
+      const rivalCar = rivalPool[(config.aiLevel - 1) % Math.max(1, rivalPool.length)] ?? CLASSIC_CARS[0];
+      this.rivalRig = buildClassicCarRig(
         rivalCar,
-        getLiveryById(config.aiLevel >= 5 ? 'crimson-flame' : 'gt-stripes'),
+        getLiveryById('stock-clean'),
         getFlameById('flame-blue'),
         `AI-LV${config.aiLevel}`,
         isWet
@@ -371,6 +418,7 @@ export class RaceEngine {
       }
       if (e.code === 'KeyC') this.toggleCamera();
       if (e.code === 'KeyR') this.resetCar();
+      if (e.code === 'KeyG') this.toggleWheelDebug();
     };
     this.boundKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'ArrowLeft' || e.code === 'KeyA') this.steerLeft = false;
@@ -408,6 +456,61 @@ export class RaceEngine {
 
   public toggleCamera(): void {
     this.cameraMode = this.cameraMode === 'chase' ? 'cockpit' : 'chase';
+  }
+
+  /** Step 6: Toggle wheel-to-chassis alignment debug readout (key 'G' or ?debugWheels=1) */
+  public toggleWheelDebug(): void {
+    this.wheelDebugEnabled = !this.wheelDebugEnabled;
+    if (this.wheelDebugEnabled) {
+      const coords = this.playerRig.getWheelWorldPositionsRelativeToChassis();
+      console.info(
+        `[WheelDebug] ${this.playerRig.car.label} (${this.playerRig.source}) wheel offsets relative to chassis origin (m):`,
+        coords
+      );
+    }
+  }
+
+  /**
+   * Step 4: Live car switcher inside the race.
+   * Properly disposes previous car rig geometries/materials/textures to prevent WebGL memory leaks,
+   * swaps the active rig from carRigBuilder, updates tuning, and preserves track position cleanly.
+   */
+  public switchCar(carId: string): void {
+    if (this.disposed || this.config.carId === carId) return;
+    const nextCar = getCarById(carId);
+    this.config.carId = nextCar.id;
+    this.tuning = this.computeTuningForCar(nextCar.id);
+
+    // Detach slipstream ribbons before disposing previous car rig
+    for (const ribbon of this.slipstreamLines) {
+      this.playerRig.root.remove(ribbon);
+    }
+    this.scene.remove(this.playerRig.root);
+    this.playerRig.dispose();
+
+    const livery = getLiveryById(this.config.liveryId);
+    const flame = getFlameById(this.config.flameId);
+    this.playerRig = buildClassicCarRig(nextCar, livery, flame, this.plateText, this.isNightOrWet);
+    this.scene.add(this.playerRig.root);
+
+    for (const ribbon of this.slipstreamLines) {
+      this.playerRig.root.add(ribbon);
+    }
+
+    // Place switched car cleanly at current track position & orientation
+    this.playerRig.root.position.set(this.posX, this.posY + 0.04, this.posZ);
+    this._chassisQuat.setFromAxisAngle(Y_AXIS, this.carYaw);
+    this.playerRig.root.quaternion.copy(this._chassisQuat);
+
+    this.wallImpactText = `🏎️ 已切換：${nextCar.label}`;
+    this.wallImpactTextTimer = 1.4;
+    if (this.wheelDebugEnabled) {
+      console.info(
+        `[WheelDebug] Switched to ${nextCar.label} (${this.playerRig.source}):`,
+        this.playerRig.getWheelWorldPositionsRelativeToChassis()
+      );
+    }
+    this.emitHud();
   }
 
   public triggerNitro(): void {
@@ -472,14 +575,21 @@ export class RaceEngine {
     const segLenSq = Math.max(0.001, segX * segX + segZ * segZ);
     const frac = Math.max(0, Math.min(1, ((x - s0.position.x) * segX + (z - s0.position.z) * segZ) / segLenSq));
 
-    const pos = new THREE.Vector3().lerpVectors(s0.position, s1.position, frac);
-    const tan = new THREE.Vector3().lerpVectors(s0.tangent, s1.tangent, frac).normalize();
-    const right = new THREE.Vector3().lerpVectors(s0.right, s1.right, frac).normalize();
+    this._projPos.lerpVectors(s0.position, s1.position, frac);
+    this._projTan.lerpVectors(s0.tangent, s1.tangent, frac).normalize();
+    this._projRight.lerpVectors(s0.right, s1.right, frac).normalize();
     const distAlong = s0.distance + frac * (s1.distance - s0.distance);
-    const lateral = (x - pos.x) * right.x + (z - pos.z) * right.z;
-    const roadYaw = Math.atan2(tan.x, tan.z);
+    const lateral = (x - this._projPos.x) * this._projRight.x + (z - this._projPos.z) * this._projRight.z;
+    const roadYaw = Math.atan2(this._projTan.x, this._projTan.z);
 
-    return { pos, tan, right, lateral, distAlong, roadYaw };
+    return {
+      pos: this._projPos,
+      tan: this._projTan,
+      right: this._projRight,
+      lateral,
+      distAlong,
+      roadYaw,
+    };
   }
 
   private sampleTrackAtDistance(dist: number) {
@@ -492,11 +602,17 @@ export class RaceEngine {
     const s0 = this.track.samples[i0];
     const s1 = this.track.samples[i1];
 
-    const pos = new THREE.Vector3().lerpVectors(s0.position, s1.position, frac);
-    const tan = new THREE.Vector3().lerpVectors(s0.tangent, s1.tangent, frac).normalize();
-    const right = new THREE.Vector3().lerpVectors(s0.right, s1.right, frac).normalize();
+    this._samplePos.lerpVectors(s0.position, s1.position, frac);
+    this._sampleTan.lerpVectors(s0.tangent, s1.tangent, frac).normalize();
+    this._sampleRight.lerpVectors(s0.right, s1.right, frac).normalize();
     const curvature = s0.curvature * (1 - frac) + s1.curvature * frac;
-    return { pos, tan, right, curvature, u };
+    return {
+      pos: this._samplePos,
+      tan: this._sampleTan,
+      right: this._sampleRight,
+      curvature,
+      u,
+    };
   }
 
   private spawnSmokeOrSpray(worldPos: THREE.Vector3, isSpray: boolean): void {
@@ -718,9 +834,9 @@ export class RaceEngine {
     const halfLimit = halfW - 1.15;
     if (Math.abs(proj.lateral) > halfLimit) {
       const side = Math.sign(proj.lateral);
-      const clampedPos = proj.pos.clone().addScaledVector(proj.right, side * halfLimit);
-      this.posX = clampedPos.x;
-      this.posZ = clampedPos.z;
+      this._clampedPos.copy(proj.pos).addScaledVector(proj.right, side * halfLimit);
+      this.posX = this._clampedPos.x;
+      this.posZ = this._clampedPos.z;
 
       const velRel = wrapAngle(this.velYaw - proj.roadYaw);
       const headingIntoWall = side * velRel < 0;
@@ -736,18 +852,21 @@ export class RaceEngine {
         }
 
         if (this.wallImpactCooldown <= 0) {
+          this._vfxPos.set(this.posX, this.posY, this.posZ);
           if (impactAngle < 0.24) {
             this.dynamics.speedMs *= 0.975;
             this.wallImpactText = '✨ 貼牆過彎';
             this.wallImpactTextTimer = 0.65;
             this.wallImpactCooldown = 0.45;
-            this.spawnDebris(new THREE.Vector3(this.posX, this.posY, this.posZ), 3, false);
+            this.camShakeIntensity = Math.max(this.camShakeIntensity, 0.08);
+            this.spawnDebris(this._vfxPos, 3, false);
           } else if (impactAngle < 0.55) {
             this.dynamics.speedMs *= 1 - 0.16 * this.tuning.wallPenaltyMult;
             this.wallImpactText = '⚡ 輕擦護欄';
             this.wallImpactTextTimer = 0.75;
             this.wallImpactCooldown = 0.5;
-            this.spawnDebris(new THREE.Vector3(this.posX, this.posY, this.posZ), 7, false);
+            this.camShakeIntensity = Math.max(this.camShakeIntensity, 0.22);
+            this.spawnDebris(this._vfxPos, 7, false);
             audioSynth.playImpact(false);
           } else {
             this.dynamics.speedMs *= 1 - 0.42 * this.tuning.wallPenaltyMult;
@@ -755,7 +874,8 @@ export class RaceEngine {
             this.wallImpactText = '💥 撞擊護欄減速！';
             this.wallImpactTextTimer = 0.95;
             this.wallImpactCooldown = 0.65;
-            this.spawnDebris(new THREE.Vector3(this.posX, this.posY, this.posZ), 12, false);
+            this.camShakeIntensity = Math.max(this.camShakeIntensity, 0.42);
+            this.spawnDebris(this._vfxPos, 12, false);
             audioSynth.playImpact(true);
           }
         }
@@ -784,6 +904,7 @@ export class RaceEngine {
           this.wallImpactText = `⚠️ 速度不足 ${h.minSpeedKmh ?? 120} km/h`;
           this.wallImpactTextTimer = 1.1;
           this.wallImpactCooldown = 1.2;
+          this.camShakeIntensity = Math.max(this.camShakeIntensity, 0.3);
           audioSynth.playImpact(false);
         }
       }
@@ -816,21 +937,28 @@ export class RaceEngine {
       this.skidAccum = 0;
       this.stampSkidPair(this.posX, this.posY, this.posZ, this.carYaw, dyn.heavyBraking && !isDrifting);
       if (Math.random() < (this.quality === 'ultra' ? 0.85 : 0.45)) {
-        this.spawnSmokeOrSpray(new THREE.Vector3(this.posX, this.posY + 0.28, this.posZ), isWet);
+        this._vfxPos.set(this.posX, this.posY + 0.28, this.posZ);
+        this.spawnSmokeOrSpray(this._vfxPos, isWet);
       }
     }
     // Rain tire water spray roosting behind car proportional to speed!
     if (isWet && this.dynamics.speedMs > 18 && Math.random() < (this.quality === 'ultra' ? 0.65 : 0.3)) {
       const fx = Math.sin(this.carYaw);
       const fz = Math.cos(this.carYaw);
-      this.spawnSmokeOrSpray(
-        new THREE.Vector3(this.posX - fx * 1.9 + (Math.random() - 0.5) * 1.6, this.posY + 0.25, this.posZ - fz * 1.9),
-        true
+      this._vfxPos.set(
+        this.posX - fx * 1.9 + (Math.random() - 0.5) * 1.6,
+        this.posY + 0.25,
+        this.posZ - fz * 1.9
       );
+      this.spawnSmokeOrSpray(this._vfxPos, true);
     }
-    // Grass/gravel debris kicked up when riding kerbs!
-    if (dyn.onKerbAny && this.dynamics.speedMs > 14 && Math.random() < 0.38) {
-      this.spawnDebris(new THREE.Vector3(this.posX, this.posY, this.posZ), 2, true);
+    // Kerb grass/gravel debris + brief restrained curb rumble camera shake!
+    if (dyn.onKerbAny && this.dynamics.speedMs > 14) {
+      this.camShakeIntensity = Math.max(this.camShakeIntensity, Math.min(0.11, this.dynamics.speedMs * 0.0022));
+      if (Math.random() < 0.38) {
+        this._vfxPos.set(this.posX, this.posY, this.posZ);
+        this.spawnDebris(this._vfxPos, 2, true);
+      }
     }
 
     // Update 4-Layer Dynamic Motorsport Audio!
@@ -866,25 +994,41 @@ export class RaceEngine {
     const dyn = this.lastDyn;
     const isCockpit = this.cameraMode === 'cockpit';
 
+    // Step 4: Sync chassis position and quaternion every frame using pre-allocated math objects
     this.playerRig.root.position.set(this.posX, this.posY + 0.04, this.posZ);
-    this.playerRig.root.rotation.y = this.carYaw;
+    this._chassisQuat.setFromAxisAngle(Y_AXIS, this.carYaw);
+    this.playerRig.root.quaternion.copy(this._chassisQuat);
 
     // Apply 4-Corner Independent Spring-Damper Chassis Heave, Pitch (Squat/Dive) & Roll!
     this.playerRig.bodyGroup.position.y = dyn ? dyn.heaveM : 0;
     this.playerRig.bodyGroup.rotation.x = dyn ? dyn.pitchRad : 0;
     this.playerRig.bodyGroup.rotation.z = dyn ? dyn.rollRad : 0;
-    this.playerRig.setBraking(this.brakePressed || (dyn ? dyn.rearSlipAngle > 0.28 : false));
 
-    // Individual 4-wheel vertical suspension travel & rotation
-    for (let i = 0; i < this.playerRig.allWheels.length; i++) {
-      const wSpin = this.playerRig.allWheels[i];
-      wSpin.rotation.x += this.dynamics.speedMs * dt * 2.5;
-      if (dyn && wSpin.parent) {
-        wSpin.parent.position.y = 0.36 + dyn.wheelOffsets[i] * 0.65;
-      }
-    }
+    // Step 5: Smooth Brake & Reverse Taillight Emissive Feedback
+    const brakeIntensity = this.brakePressed ? 1.0 : dyn && dyn.heavyBraking ? 0.85 : dyn && dyn.rearSlipAngle > 0.34 ? 0.45 : 0;
+    const reverseIntensity = this.brakePressed && this.dynamics.speedMs < 0.8 ? 1.0 : 0;
+    this.playerRig.setLights(brakeIntensity, reverseIntensity, dt);
+
+    // Step 4: Sync all 4 neutral wheel pivot groups (suspension offset, front steering Y, rolling spin X)
+    // All rotations use pre-allocated quaternions outside requestAnimationFrame (zero GC churn!)
     const steerVisual = (this.steerLeft ? 1 : 0) - (this.steerRight ? 1 : 0);
-    for (const fw of this.playerRig.frontWheels) fw.rotation.y = steerVisual * 0.38;
+    this._wheelSteerQuat.setFromAxisAngle(Y_AXIS, steerVisual * 0.38);
+    const avgRadius = this.playerRig.wheels.fl.radius || 0.35;
+    this.wheelSpinAngle = (this.wheelSpinAngle + (this.dynamics.speedMs / avgRadius) * dt) % (Math.PI * 2);
+    this._wheelSpinQuat.setFromAxisAngle(X_AXIS, this.wheelSpinAngle);
+
+    for (let i = 0; i < WHEEL_ORDER.length; i++) {
+      const key = WHEEL_ORDER[i];
+      const slot = this.playerRig.wheels[key];
+      const suspOffset = dyn ? dyn.wheelOffsets[i] * 0.65 : 0;
+      slot.pivot.position.set(slot.baseLocalPos.x, slot.baseLocalPos.y + suspOffset, slot.baseLocalPos.z);
+      if (i < 2) {
+        slot.pivot.quaternion.copy(this._wheelSteerQuat);
+      } else {
+        slot.pivot.quaternion.identity();
+      }
+      slot.spinGroup.quaternion.copy(this._wheelSpinQuat);
+    }
 
     // Exhaust flames: Nitro burst OR Shift Backfire Pop OR High-speed Drift!
     const exhaustPower =
@@ -906,20 +1050,27 @@ export class RaceEngine {
       }
     }
 
-    // Rival Car Placement
+    // Rival Car Placement (zero-GC pre-allocated vectors & quaternions)
     if (this.rivalRig) {
       const rSample = this.sampleTrackAtDistance(this.rivalDistance);
-      const rWorld = rSample.pos.clone().addScaledVector(rSample.right, this.rivalLateral);
+      this._rivalWorldPos.copy(rSample.pos).addScaledVector(rSample.right, this.rivalLateral);
       const rYaw = Math.atan2(rSample.tan.x, rSample.tan.z) + this.rivalSlip;
-      this.rivalRig.root.position.set(rWorld.x, rWorld.y + 0.04, rWorld.z);
-      this.rivalRig.root.rotation.y = rYaw;
+      this.rivalRig.root.position.set(this._rivalWorldPos.x, this._rivalWorldPos.y + 0.04, this._rivalWorldPos.z);
+      this._rivalQuat.setFromAxisAngle(Y_AXIS, rYaw);
+      this.rivalRig.root.quaternion.copy(this._rivalQuat);
       this.rivalRig.bodyGroup.rotation.z = this.rivalSlip * 0.14;
-      for (const w of this.rivalRig.allWheels) w.rotation.x += this.rivalSpeedMs * dt * 2.5;
+      this.rivalWheelSpinAngle = (this.rivalWheelSpinAngle + (this.rivalSpeedMs / 0.35) * dt) % (Math.PI * 2);
+      this._rivalSpinQuat.setFromAxisAngle(X_AXIS, this.rivalWheelSpinAngle);
+      for (const key of WHEEL_ORDER) {
+        this.rivalRig.wheels[key].spinGroup.quaternion.copy(this._rivalSpinQuat);
+      }
+      this.rivalRig.setLights(Math.abs(this.rivalSlip) > 0.3 ? 0.7 : 0, 0, dt);
       this.rivalRig.setExhaustIntensity(this.rivalSpeedMs > 38 ? 0.32 : 0, nowSec);
 
       if (Math.abs(this.rivalSlip) > 0.2 && this.rivalSpeedMs > 18 && Math.random() < 0.35) {
-        this.stampSkidPair(rWorld.x, rWorld.y, rWorld.z, rYaw, false);
-        this.spawnSmokeOrSpray(new THREE.Vector3(rWorld.x, rWorld.y + 0.3, rWorld.z), this.config.weather === 'rain');
+        this.stampSkidPair(this._rivalWorldPos.x, this._rivalWorldPos.y, this._rivalWorldPos.z, rYaw, false);
+        this._vfxPos.set(this._rivalWorldPos.x, this._rivalWorldPos.y + 0.3, this._rivalWorldPos.z);
+        this.spawnSmokeOrSpray(this._vfxPos, this.config.weather === 'rain');
       }
     }
 
@@ -961,60 +1112,76 @@ export class RaceEngine {
       }
     }
 
-    // === DYNAMIC CAMERA: CHASE CAM (Accel Lag / Brake Pitch + Speed FOV) vs COCKPIT CAM ===
+    // === STEP 5: DYNAMIC CAMERA FEEL (Accel Lag, Hard-Braking Forward Pitch, Restrained Curb/Impact Shake & Clamped Speed FOV) ===
     const longG = dyn ? dyn.longitudinalG : 0;
-    // Accelerating (+G) pulls camera back (+lag); Braking (-G) pushes camera slightly forward!
-    const targetLag = Math.max(-0.85, Math.min(1.15, longG * 0.72 + (this.nitroTimer > 0 ? 0.65 : 0)));
+    const targetLag = Math.max(-0.82, Math.min(1.12, longG * 0.7 + (this.nitroTimer > 0 ? 0.6 : 0)));
     this.camLagDist += (targetLag - this.camLagDist) * Math.min(1, dt * 6.5);
 
+    const targetBrakePitch = this.brakePressed && this.dynamics.speedMs > 8 ? 0.24 : Math.max(0, -longG * 0.14);
+    this.camBrakePitch += (targetBrakePitch - this.camBrakePitch) * Math.min(1, dt * 8.0);
+
+    // Exponentially decay restrained camera shake
+    this.camShakeIntensity *= Math.exp(-dt * 11);
+    if (this.camShakeIntensity < 0.004) this.camShakeIntensity = 0;
+    if (this.camShakeIntensity > 0) {
+      this._shakeOffset.set(
+        Math.sin(nowSec * 67) * this.camShakeIntensity * 0.28,
+        Math.cos(nowSec * 83) * this.camShakeIntensity * 0.22,
+        0
+      );
+    } else {
+      this._shakeOffset.set(0, 0, 0);
+    }
+
     if (isCockpit) {
-      // Driver Cockpit View perched over hood with authentic suspension heave/pitch/roll!
       const fx = Math.sin(this.carYaw);
       const fz = Math.cos(this.carYaw);
-      const cockpitPos = new THREE.Vector3(
-        this.posX + fx * 0.32,
-        this.posY + 1.24 + (dyn ? dyn.heaveM * 0.9 : 0),
+      this._camDesiredPos.set(
+        this.posX + fx * 0.32 + this._shakeOffset.x * 0.5,
+        this.posY + 1.24 + (dyn ? dyn.heaveM * 0.9 : 0) + this._shakeOffset.y * 0.5,
         this.posZ + fz * 0.32
       );
-      this.camera.position.copy(cockpitPos);
-      const lookPitchDrop = dyn ? dyn.pitchRad * 6.5 : 0;
-      const lookTarget = new THREE.Vector3(
+      this.camera.position.copy(this._camDesiredPos);
+      const lookPitchDrop = (dyn ? dyn.pitchRad * 6.5 : 0) + this.camBrakePitch * 1.4;
+      this._camLookTarget.set(
         this.posX + fx * 24,
         this.posY + 1.18 - lookPitchDrop,
         this.posZ + fz * 24
       );
-      this.camera.lookAt(lookTarget);
+      this.camera.lookAt(this._camLookTarget);
       this.camera.rotation.z += dyn ? -dyn.rollRad * 0.45 : 0;
     } else {
       this.camYaw = snap ? this.velYaw : lerpAngle(this.camYaw, this.velYaw, dt * 4.8);
       const camDist = 5.65 + this.camLagDist;
-      const camHeight = 2.35 - Math.max(-0.18, Math.min(0.18, longG * 0.14));
-      const desiredCam = new THREE.Vector3(
-        this.posX - Math.sin(this.camYaw) * camDist,
-        this.posY + camHeight,
+      const camHeight = 2.34 - Math.max(-0.16, Math.min(0.18, longG * 0.14)) - this.camBrakePitch * 0.32;
+      this._camDesiredPos.set(
+        this.posX - Math.sin(this.camYaw) * camDist + this._shakeOffset.x,
+        this.posY + camHeight + this._shakeOffset.y,
         this.posZ - Math.cos(this.camYaw) * camDist
       );
-      if (snap) this.camera.position.copy(desiredCam);
-      else this.camera.position.lerp(desiredCam, Math.min(1, dt * 11));
+      if (snap) this.camera.position.copy(this._camDesiredPos);
+      else this.camera.position.lerp(this._camDesiredPos, Math.min(1, dt * 11));
 
-      const lookAhead = new THREE.Vector3(
+      this._camLookTarget.set(
         this.posX + Math.sin(this.camYaw) * 14,
-        this.posY + 1.12,
+        this.posY + 1.12 - this.camBrakePitch * 0.55,
         this.posZ + Math.cos(this.camYaw) * 14
       );
-      this.camera.lookAt(lookAhead);
+      this.camera.lookAt(this._camLookTarget);
     }
 
-    // Dynamic Speed & Nitro & Slipstream FOV!
+    // Subtle speed-based FOV expansion clamped safely so perspective never distorts
     const kmh = this.dynamics.speedMs * 3.6;
-    const baseFov = isCockpit ? 66 : 56;
-    const targetFov =
+    const baseFov = isCockpit ? 64 : 56;
+    const maxFov = isCockpit ? 78 : 74;
+    const rawTargetFov =
       baseFov +
-      Math.min(14, (kmh / 170) * 14) +
-      (this.nitroTimer > 0 ? 8 : 0) +
-      (this.slipstreamActive ? 3.5 : 0);
-    if (Math.abs(this.camera.fov - targetFov) > 0.1) {
-      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 6);
+      Math.min(11, (kmh / 185) * 11) +
+      (this.nitroTimer > 0 ? 5.5 : 0) +
+      (this.slipstreamActive ? 2.5 : 0);
+    const clampedFov = Math.max(baseFov, Math.min(maxFov, rawTargetFov));
+    if (Math.abs(this.camera.fov - clampedFov) > 0.08) {
+      this.camera.fov += (clampedFov - this.camera.fov) * Math.min(1, dt * 6);
       this.camera.updateProjectionMatrix();
     }
   }
@@ -1048,6 +1215,9 @@ export class RaceEngine {
       cameraMode: this.cameraMode,
       weather: this.config.weather,
       isBraking: this.brakePressed,
+      activeCarId: this.playerRig.car.id,
+      activeCarLabel: this.playerRig.car.label,
+      wheelDebug: this.wheelDebugEnabled ? this.playerRig.getWheelWorldPositionsRelativeToChassis() : null,
       exitBoostBanner: this.exitBoostBanner,
       elapsedSec: this.elapsedSec,
       progress: this.trackProgress,
@@ -1110,7 +1280,7 @@ export class RaceEngine {
     this.track.dispose();
     this.playerRig.dispose();
     this.rivalRig?.dispose();
-    this.envTex.dispose();
+    this.envHandle.dispose();
     this.smokeGeo.dispose();
     this.smokeMat.dispose();
     this.skidGeo.dispose();

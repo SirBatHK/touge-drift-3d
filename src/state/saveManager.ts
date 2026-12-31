@@ -14,6 +14,7 @@ function generateRecoveryCode(): string {
 }
 
 export function createInitialSave(): PlayerSave {
+  const starterIds = CARS.map((c) => c.id);
   return {
     version: 1,
     nickname: '山道新人',
@@ -24,15 +25,11 @@ export function createInitialSave(): PlayerSave {
     coins: 500,
     diamonds: 120,
     goldPackTokens: 0,
-    selectedCarId: 'honglian',
-    unlockedCarIds: ['honglian'],
+    selectedCarId: starterIds[0],
+    unlockedCarIds: starterIds,
     carShards: {},
-    carUpgrades: {
-      honglian: createEmptyUpgrades(0),
-    },
-    equippedLiveryByCar: {
-      honglian: 'stock-clean',
-    },
+    carUpgrades: Object.fromEntries(starterIds.map((id) => [id, createEmptyUpgrades(0)])),
+    equippedLiveryByCar: Object.fromEntries(starterIds.map((id) => [id, 'stock-clean'])),
     unlockedLiveryIds: LIVERIES.filter((l) => l.freeStarter).map((l) => l.id),
     equippedFlameId: 'flame-stock',
     unlockedFlameIds: EXHAUST_FLAMES.filter((f) => f.freeStarter).map((f) => f.id),
@@ -77,11 +74,25 @@ export function loadSave(): PlayerSave {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return createInitialSave();
     const parsed = JSON.parse(raw) as Partial<PlayerSave>;
+    const defaults = createInitialSave();
+    const validIds = new Set(CARS.map((c) => c.id));
+    const selectedCarId =
+      parsed.selectedCarId && validIds.has(parsed.selectedCarId)
+        ? parsed.selectedCarId
+        : defaults.selectedCarId;
+    const unlockedCarIds = Array.from(
+      new Set([
+        ...defaults.unlockedCarIds,
+        ...(parsed.unlockedCarIds ?? []).filter((id) => validIds.has(id)),
+      ])
+    );
     return {
-      ...createInitialSave(),
+      ...defaults,
       ...parsed,
+      selectedCarId,
+      unlockedCarIds,
       settings: {
-        ...createInitialSave().settings,
+        ...defaults.settings,
         ...(parsed.settings ?? {}),
       },
     };

@@ -330,14 +330,14 @@ export const App: React.FC = () => {
       const isPity = next.gachaPityCounter >= 30;
       if (isPity || r < 0.02) {
         next.gachaPityCounter = 0;
-        if (!isPity && Math.random() < 0.35) {
+        if (shardCars.length === 0 || (!isPity && Math.random() < 0.45)) {
           const fl = gachaFlames[Math.floor(Math.random() * gachaFlames.length)];
-          if (!next.unlockedFlameIds.includes(fl.id)) {
+          if (fl && !next.unlockedFlameIds.includes(fl.id)) {
             next.unlockedFlameIds.push(fl.id);
             results.push(`🔥 傳說尾焰「${fl.name}」`);
           } else {
-            next.diamonds += 180;
-            results.push(`🔥 重複傳說尾焰（返還 180 💎）`);
+            next.diamonds += 200;
+            results.push(`💎 傳說大獎（200 鑽石）`);
           }
         } else {
           const sc = shardCars[Math.floor(Math.random() * shardCars.length)];
@@ -346,9 +346,9 @@ export const App: React.FC = () => {
           results.push(`🌟 ${sc.name} 碎片 ×${qty}`);
         }
       } else if (r < 0.14) {
-        const sc = shardCars[Math.floor(Math.random() * shardCars.length)];
-        next.carShards[sc.id] = (next.carShards[sc.id] ?? 0) + 2;
-        results.push(`💜 ${sc.name} 碎片 ×2`);
+        const slot = PART_SLOTS[Math.floor(Math.random() * PART_SLOTS.length)];
+        next.parts[`${slot.slot}_4`] = (next.parts[`${slot.slot}_4`] ?? 0) + 1;
+        results.push(`💜 ${slot.name} Lv.4 ×1`);
       } else if (r < 0.5) {
         const slot = PART_SLOTS[Math.floor(Math.random() * PART_SLOTS.length)];
         next.parts[`${slot.slot}_3`] = (next.parts[`${slot.slot}_3`] ?? 0) + 2;
@@ -448,6 +448,9 @@ export const App: React.FC = () => {
             ...prev,
             settings: { ...prev.settings, sfxVolume: sfx, bgmVolume: bgm },
           }))
+        }
+        onSwitchCar={(nextCarId) =>
+          setSave((prev) => ({ ...prev, selectedCarId: nextCarId }))
         }
         onRaceFinished={(raw) => {
           const outcome = applyRaceOutcome(save, activeRace, raw);
@@ -569,8 +572,32 @@ export const App: React.FC = () => {
               </div>
               <span>{currentCar.stats.cornering}</span>
             </div>
-            <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}>
-              拖曳螢幕可 360° 旋轉賞車 · 改裝總計 Lv.{Object.values(currentUpgrades).reduce((a, b) => a + b, 0)}/25
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 9 }}>
+              {CARS.map((c) => {
+                const active = c.id === save.selectedCarId;
+                return (
+                  <button
+                    key={c.id}
+                    className="pill-tag"
+                    onClick={() => {
+                      setSave((prev) => ({ ...prev, selectedCarId: c.id }));
+                      pushToast(`🏎️ 已切換座駕：${c.label}`);
+                    }}
+                    style={{
+                      background: active ? 'linear-gradient(135deg, #ff3d68, #ff9900)' : 'rgba(255,255,255,0.08)',
+                      color: '#fff',
+                      border: active ? '1px solid #fbbf24' : '1px solid rgba(255,255,255,0.16)',
+                      padding: '3px 8px',
+                      fontSize: 10,
+                    }}
+                  >
+                    {c.label.replace('Nissan ', '')}
+                  </button>
+                );
+              })}
+            </div>
+            <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 7 }}>
+              拖曳螢幕 360° 賞車 · 車長 {currentCar.targetLength}m · 改裝 Lv.{Object.values(currentUpgrades).reduce((a, b) => a + b, 0)}/25
             </div>
           </div>
 
@@ -768,10 +795,9 @@ export const App: React.FC = () => {
         }
         onBindProfile={(nickname) => {
           setSave((prev) => {
-            const unlocked = [...prev.unlockedCarIds];
-            if (!unlocked.includes('shanshen86')) {
-              unlocked.push('shanshen86');
-              pushToast('🎉 檔案綁定成功！免費獲得傳說名車「山神 86」！');
+            const firstBind = !prev.accountBound;
+            if (firstBind) {
+              pushToast(`🎉 檔案綁定成功！獲得車手迎新獎勵 💎 150！`);
             } else {
               pushToast(`🪪 車手暱稱已更新為「${nickname}」`);
             }
@@ -779,7 +805,7 @@ export const App: React.FC = () => {
               ...prev,
               nickname,
               accountBound: true,
-              unlockedCarIds: unlocked,
+              diamonds: prev.diamonds + (firstBind ? 150 : 0),
             }).save;
           });
         }}

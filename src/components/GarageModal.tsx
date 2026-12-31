@@ -78,14 +78,14 @@ export const GarageModal: React.FC<GarageModalProps> = ({
             </button>
           </div>
 
-          {/* TAB 1: 19 CARS */}
+          {/* TAB 1: 4 CLASSIC CARS */}
           {tab === 'cars' && (
             <>
               <div className="tab-strip">
                 <button className={`tab-btn ${tierFilter === 'all' ? 'active' : ''}`} onClick={() => setTierFilter('all')}>
-                  全部 19 部
+                  全部 {CARS.length} 部經典車
                 </button>
-                {(['entry', 'advanced', 'sports', 'supercar', 'special'] as CarTier[]).map((t) => (
+                {(['advanced', 'sports', 'supercar'] as CarTier[]).map((t) => (
                   <button
                     key={t}
                     className={`tab-btn ${tierFilter === t ? 'active' : ''}`}

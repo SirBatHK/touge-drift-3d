@@ -7,14 +7,10 @@ export type QualityMode = 'ultra' | 'eco';
 
 export type CarTier = 'entry' | 'advanced' | 'sports' | 'supercar' | 'special';
 export type CarSilhouette =
-  | 'jdm-coupe'
-  | 's13-coupe'
-  | 'mr2-mid'
-  | 'gt-fastback'
-  | 'muscle-wide'
-  | 'track-aero'
-  | 'hypercar'
-  | 'touge-86';
+  | 'ferrari-f40'
+  | 'porsche-930'
+  | 'skyline-r32'
+  | 'bmw-e30-m3';
 
 export type PartSlot = 'engine' | 'frame' | 'tires' | 'suspension' | 'underbody';
 export type Rarity = 'common' | 'rare' | 'epic' | 'legendary';
@@ -123,16 +119,27 @@ export interface CarUnlockRule {
 
 export interface CarConfig {
   id: string;
+  /** Canonical display label (e.g. "Ferrari F40") */
+  label: string;
   name: string;
   englishName: string;
   tier: CarTier;
   power: number;
   stats: CarStats;
   silhouette: CarSilhouette;
+  /** Public model path under public/models/ (e.g. "/models/ferrari-f40.glb") */
+  modelPath: string;
+  /** Base automotive paint hex color */
+  paintColor: string;
+  metalness: number;
+  roughness: number;
+  clearcoat: number;
+  clearcoatRoughness: number;
+  /** Real-world vehicle length in meters used for GLB scale normalization */
+  targetLength: number;
   defaultColor: string;
   accentColor: string;
   unlockRule: CarUnlockRule;
-  /** Optional drop-in custom GLB model path under public/models/cars/ */
   glbPath?: string;
 }
 
@@ -319,6 +326,9 @@ export interface RaceHudState {
   cameraMode: CameraMode;
   weather: WeatherMode;
   isBraking: boolean;
+  activeCarId: string;
+  activeCarLabel: string;
+  wheelDebug: null | Record<'FL' | 'FR' | 'RL' | 'RR', [number, number, number]>;
   exitBoostBanner: null | { label: string; bonus: number; timestamp: number };
   elapsedSec: number;
   progress: number; // 0..1

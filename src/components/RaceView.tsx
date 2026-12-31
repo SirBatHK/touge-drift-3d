@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Disc, Flame, Home, Pause, Play, RotateCcw, Trophy, Volume2 } from 'lucide-react';
+import { Camera, Car, Disc, Flame, Home, Pause, Play, RotateCcw, Trophy, Volume2 } from 'lucide-react';
+import { CLASSIC_CARS } from '../data/cars';
 import { PART_LEVEL_COLORS, PART_SLOTS } from '../data/customization';
 import { audioSynth } from '../engine/audioSynth';
 import { RaceEngine } from '../engine/raceEngine';
@@ -12,6 +13,7 @@ interface RaceViewProps {
   bgmVolume: number;
   plateText: string;
   onVolumeChange: (sfx: number, bgm: number) => void;
+  onSwitchCar?: (carId: string) => void;
   onRaceFinished: (raw: {
     timeSec: number;
     wonAi: boolean;
@@ -110,6 +112,7 @@ export const RaceView: React.FC<RaceViewProps> = ({
   bgmVolume,
   plateText,
   onVolumeChange,
+  onSwitchCar,
   onRaceFinished,
   onExit,
   onRestart,
@@ -118,6 +121,7 @@ export const RaceView: React.FC<RaceViewProps> = ({
   const engineRef = useRef<RaceEngine | null>(null);
   const [hud, setHud] = useState<RaceHudState | null>(null);
   const [paused, setPaused] = useState(false);
+  const [carMenuOpen, setCarMenuOpen] = useState(false);
   const [result, setResult] = useState<RaceResult | null>(null);
   const [minimap, setMinimap] = useState<ReturnType<RaceEngine['getTrackMinimapData']> | null>(null);
 
@@ -201,7 +205,7 @@ export const RaceView: React.FC<RaceViewProps> = ({
       {/* Clean Unobstructed Arcade Race HUD */}
       <div className="race-hud" style={{ zIndex: 10 }}>
         <div className="race-top">
-          {/* Top-Left: Rank, Timer, Target & Transparent Curved Minimap */}
+          {/* Top-Left: Rank, Timer, Target, Weather, Wheel Debug & Transparent Curved Minimap */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             <div className="hud-outlined">
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 4 }}>
@@ -221,6 +225,19 @@ export const RaceView: React.FC<RaceViewProps> = ({
               </div>
               {hud?.weather === 'rain' && (
                 <div className="weather-hud-pill">🌧️ 雨天濕滑 · 水窪反光</div>
+              )}
+              {hud?.wheelDebug && (
+                <div className="wheel-debug-box">
+                  <div style={{ color: '#38bdf8', fontWeight: 800 }}>
+                    WHEEL DEBUG (G) · {hud.activeCarLabel}
+                  </div>
+                  {(['FL', 'FR', 'RL', 'RR'] as const).map((k) => (
+                    <div key={k}>
+                      {k}: ({hud.wheelDebug![k][0].toFixed(2)}, {hud.wheelDebug![k][1].toFixed(2)},{' '}
+                      {hud.wheelDebug![k][2].toFixed(2)})
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
 
@@ -275,9 +292,52 @@ export const RaceView: React.FC<RaceViewProps> = ({
             )}
           </div>
 
-          {/* Top-Right: Camera, Reset, Pause & Circular Segmented Tachometer */}
+          {/* Top-Right: Live Car Switcher, Camera, Reset, Pause & Circular Segmented Tachometer */}
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
             <div style={{ display: 'flex', gap: 8, paddingTop: 6 }}>
+              {config.mode !== 'license' && (
+                <div className="car-switcher-wrap">
+                  <button
+                    className="hud-mini-btn"
+                    onClick={() => setCarMenuOpen((v) => !v)}
+                    title="即時切換 4 部經典名車"
+                  >
+                    <Car size={18} />
+                    <span>換車</span>
+                  </button>
+                  {carMenuOpen && (
+                    <div className="car-switcher-popover">
+                      {CLASSIC_CARS.map((c) => {
+                        const isActive = (hud?.activeCarId ?? config.carId) === c.id;
+                        return (
+                          <button
+                            key={c.id}
+                            className={`car-switcher-item ${isActive ? 'active' : ''}`}
+                            onClick={() => {
+                              engineRef.current?.switchCar(c.id);
+                              onSwitchCar?.(c.id);
+                              setCarMenuOpen(false);
+                            }}
+                          >
+                            <span
+                              style={{
+                                width: 11,
+                                height: 11,
+                                borderRadius: '50%',
+                                background: c.paintColor,
+                                border: '1.5px solid rgba(255,255,255,0.75)',
+                                flexShrink: 0,
+                              }}
+                            />
+                            <span style={{ flex: 1 }}>{c.label}</span>
+                            <span style={{ fontSize: 10, opacity: 0.75 }}>{c.targetLength}m</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
               <button
                 className="hud-mini-btn"
                 onClick={() => engineRef.current?.toggleCamera()}

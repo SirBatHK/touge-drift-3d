@@ -1,25 +1,30 @@
 import * as THREE from 'three';
+import {
+  AutomotiveEnvironmentHandle,
+  configureAutomotiveRenderer,
+  setupAutomotiveEnvironment,
+} from '../cars/automotiveEnvironment';
+import { buildClassicCarRig, ClassicCarRig } from '../cars/carRigBuilder';
 import { getCarById } from '../data/cars';
 import { getFlameById, getLiveryById } from '../data/customization';
 import { QualityMode } from '../types/game';
-import { buildCarRig, CarRig } from './carBuilder';
-import { buildRichEnvironmentMap } from './pbrTextures';
 
 /**
  * Interactive 3D rotating showroom turntable used in the Lobby & Garage
- * so players can admire their car, liveries, and exhaust flames in real time.
+ * with realistic automotive PBR lighting (SRGBColorSpace, ACESFilmic 1.05,
+ * PCFSoftShadowMap, and one-time PMREM HDRI / RoomEnvironment).
  */
 export class LobbyShowcase {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
-  private envTex: THREE.Texture;
-  private carRig: CarRig | null = null;
+  private envHandle: AutomotiveEnvironmentHandle;
+  private carRig: ClassicCarRig | null = null;
   private turntable: THREE.Group;
   private rafId: number | null = null;
   private disposed = false;
-  private angle = 0.55;
+  private angle = 0.58;
   private dragging = false;
   private lastX = 0;
   private previewFlame = false;
@@ -39,27 +44,29 @@ export class LobbyShowcase {
     });
     this.renderer.setPixelRatio(quality === 'ultra' ? Math.min(window.devicePixelRatio, 1.5) : 1);
     this.renderer.setSize(container.clientWidth || 640, container.clientHeight || 360);
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.18;
+    configureAutomotiveRenderer(this.renderer, 1.05);
     container.innerHTML = '';
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.envTex = buildRichEnvironmentMap(this.renderer, 'studio');
-    this.scene.environment = this.envTex;
+    this.envHandle = setupAutomotiveEnvironment(this.renderer, this.scene);
+
     this.camera = new THREE.PerspectiveCamera(
       40,
       (container.clientWidth || 640) / Math.max(1, container.clientHeight || 360),
       0.1,
       100
     );
-    this.camera.position.set(0, 2.05, 6.4);
-    this.camera.lookAt(0, 0.68, 0);
+    this.camera.position.set(0, 2.0, 6.2);
+    this.camera.lookAt(0, 0.65, 0);
 
-    // Showroom studio lighting
-    this.scene.add(new THREE.HemisphereLight('#93c5fd', '#1e1b4b', 1.05));
-    const keyLight = new THREE.DirectionalLight('#fff7ed', 1.8);
+    // Showroom studio lighting with soft shadows
+    this.scene.add(new THREE.HemisphereLight('#93c5fd', '#1e1b4b', 0.9));
+    const keyLight = new THREE.DirectionalLight('#fff7ed', 2.0);
     keyLight.position.set(6, 10, 8);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.bias = -0.0005;
     this.scene.add(keyLight);
 
     const rimLight = new THREE.PointLight('#ff3d68', 4.5, 18);
@@ -77,6 +84,7 @@ export class LobbyShowcase {
       new THREE.MeshStandardMaterial({ color: '#18181b', metalness: 0.7, roughness: 0.25 })
     );
     base.position.y = -0.14;
+    base.receiveShadow = true;
     this.turntable.add(base);
 
     const neonRing = new THREE.Mesh(
@@ -121,7 +129,7 @@ export class LobbyShowcase {
     this.loop(performance.now());
   }
 
-  public setCar(carId: string, liveryId: string, flameId: string, plate = 'KGF-0000', showFlame = false): void {
+  public setCar(carId: string, liveryId: string, flameId: string, plate = 'KGF-0001', showFlame = false): void {
     this.previewFlame = showFlame;
     if (this.carRig) {
       this.turntable.remove(this.carRig.root);
@@ -130,7 +138,7 @@ export class LobbyShowcase {
     const car = getCarById(carId);
     const livery = getLiveryById(liveryId);
     const flame = getFlameById(flameId);
-    this.carRig = buildCarRig(car, livery, flame, plate);
+    this.carRig = buildClassicCarRig(car, livery, flame, plate);
     this.turntable.add(this.carRig.root);
   }
 
@@ -155,7 +163,7 @@ export class LobbyShowcase {
     window.removeEventListener('pointermove', this.boundMove);
     window.removeEventListener('pointerup', this.boundUp);
     this.carRig?.dispose();
-    this.envTex.dispose();
+    this.envHandle.dispose();
     this.renderer.dispose();
   }
 }

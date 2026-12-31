@@ -9,9 +9,10 @@
   2. **榛名山（專家・OSM）**：取自 **OpenStreetMap 群馬縣道 33 號** 真實山道數據與海拔（下坡五連髮夾彎／上坡雙向）。
   3. **屯門公路（困難・OSM）**：取自 **OpenStreetMap 香港 9 號幹線**（汀九→深井→青龍頭→大欖→小欖往返雙向）。
   - 支援早上／傍晚／夜晚光影切換、瀏覽器一鍵從 Overpass API 即時同步 OSM 路線，並保留 **自訂地圖 JSON 匯入器**（附香港大帽山範例 `public/maps/example-tai-mo-shan.json`）。
-- **19 部車輛（5 大階級）**
-  - 入門（紅蓮、白刃、緋月）、進階（青隼、銀翼、狂犀）、跑車（毒牙、夜鳳凰、雷霆）、超跑（赤兔、戰神、修羅）、特別（山神 86、5 部碎片傳說車、1 部隱藏車 `？？？`）。
-  - 預設採輕量程式化 3D 建模並支援 360° 賞車轉盤，同時預留 `public/models/cars/<id>.glb` 熱替換接口。
+- **4 部經典名車 PBR 實車管線（支援外部 `.glb` 熱替換＋賽中即時切換）**
+  - **Ferrari F40**（`4.36m`）、**Porsche 930 Turbo**（`4.29m`）、**Nissan Skyline GT-R R32**（`4.54m`）、**BMW E30 M3**（`4.35m`）。
+  - 採用 `SRGBColorSpace`＋`ACESFilmicToneMapping`＋`PCFSoftShadowMap`＋一次性 `PMREM`（`public/env/track.hdr` 或自動 fallback `RoomEnvironment`），支援 `MeshPhysicalMaterial` 清漆反光、透光車窗、中性輪軸四元數同步與車底軟陰影。
+  - 下載免費 `.glb` 模型與瘦身方式詳見 [`README_ASSETS.md`](./README_ASSETS.md)。
 - **5 大部件改裝與外觀客製化**
   - **引擎、車架、輪胎、懸吊、底盤**（Lv.0–Lv.5）＋ **5 合 1 套件合成台**。
   - **14 分類塗裝（25 款程序動態紋理）** ＋ **30 款尾焰特效**。
