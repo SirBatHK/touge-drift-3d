@@ -1,9 +1,12 @@
 /**
- * Web Audio API procedural sound engine:
- * - Dynamic multi-gear engine note
- * - Drift tire screech (bandpass filtered noise)
- * - Nitro whoosh, countdown beeps, perfect exit chime, wall impact
- * - 8 original Eurobeat-style synth loops + custom user MP3 playback
+ * Multi-Layer Dynamic Motorsport Audio Engine (Web Audio API):
+ * - 4-Layer Engine Crossfade (Idle Rumble, Low-Mid Growl, High-RPM Scream, Off-Throttle Overrun) driven by RPM & Load
+ * - Exhaust Backfire Pop/Bang on upshift cut & high-RPM lift-off
+ * - Progressive Tire Squeal (scales with combined Slip Ratio & Slip Angle)
+ * - Kerb Rumble & Gravel/Pebble Underbody Ping SFX
+ * - Linear Speed-Dependent Wind Rush Noise
+ * - Real-time Acoustic Reverb (Convolver wall reflection near guardrails) & Camera LPF Occlusion (Chase vs Cockpit)
+ * - 8 Original Eurobeat Synth BGM Tracks + Custom MP3 Import
  */
 
 export interface BgmTrackMeta {
@@ -30,16 +33,48 @@ function midiToFreq(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
 
+export interface EngineAudioFrame {
+  rpmRatio: number; // 0..1
+  throttleLoad: number; // 0..1
+  speedKmh: number;
+  tireSlip: number; // 0..1 combined front/rear slip
+  isNitro: boolean;
+  onKerb: boolean;
+  wallProximity: number; // 0 (open road) .. 1 (hugging guardrail -> wall reverb reflection!)
+  cockpitCam: boolean; // true -> muffled interior cabin LPF occlusion
+}
+
 class AudioSynth {
   private ctx: AudioContext | null = null;
   private sfxGain: GainNode | null = null;
   private bgmGain: GainNode | null = null;
-  private engineOsc1: OscillatorNode | null = null;
-  private engineOsc2: OscillatorNode | null = null;
-  private engineFilter: BiquadFilterNode | null = null;
-  private engineGain: GainNode | null = null;
-  private screechGain: GainNode | null = null;
+
+  // Master vehicle acoustic bus (LPF for Cockpit occlusion + Convolver Reverb for guardrail reflection!)
+  private vehicleBus: GainNode | null = null;
+  private occlusionFilter: BiquadFilterNode | null = null;
+  private reverbSend: GainNode | null = null;
+  private convolver: ConvolverNode | null = null;
+
+  // 4-Layer Engine Oscillators + Crossfade Gains
+  private oscIdle: OscillatorNode | null = null;
+  private oscLow: OscillatorNode | null = null;
+  private oscHigh: OscillatorNode | null = null;
+  private oscOverrun: OscillatorNode | null = null;
+  private gainIdle: GainNode | null = null;
+  private gainLow: GainNode | null = null;
+  private gainHigh: GainNode | null = null;
+  private gainOverrun: GainNode | null = null;
+  private engineToneFilter: BiquadFilterNode | null = null;
+
+  // Road/Tire/Wind noise layers
+  private noiseSrc: AudioBufferSourceNode | null = null;
   private screechFilter: BiquadFilterNode | null = null;
+  private screechGain: GainNode | null = null;
+  private windFilter: BiquadFilterNode | null = null;
+  private windGain: GainNode | null = null;
+  private kerbFilter: BiquadFilterNode | null = null;
+  private kerbGain: GainNode | null = null;
+
   private bgmTimer: number | null = null;
   private bgmStep = 0;
   private bgmTrackIndex = 0;
@@ -48,10 +83,13 @@ class AudioSynth {
   private runningEngine = false;
   private customAudioEl: HTMLAudioElement | null = null;
   private customAudioUrl: string | null = null;
+  private lastGravelPingMs = 0;
 
   public unlock(): void {
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
       this.ctx = new AudioCtx();
       this.sfxGain = this.ctx.createGain();
@@ -59,7 +97,7 @@ class AudioSynth {
       this.sfxGain.connect(this.ctx.destination);
 
       this.bgmGain = this.ctx.createGain();
-      this.bgmGain.gain.value = this.bgmVolume * 0.28;
+      this.bgmGain.gain.value = this.bgmVolume * 0.26;
       this.bgmGain.connect(this.ctx.destination);
     }
     if (this.ctx.state === 'suspended') {
@@ -71,7 +109,7 @@ class AudioSynth {
     this.sfxVolume = Math.max(0, Math.min(1, sfx / 100));
     this.bgmVolume = Math.max(0, Math.min(1, bgm / 100));
     if (this.sfxGain) this.sfxGain.gain.value = this.sfxVolume;
-    if (this.bgmGain) this.bgmGain.gain.value = this.bgmVolume * 0.28;
+    if (this.bgmGain) this.bgmGain.gain.value = this.bgmVolume * 0.26;
     if (this.customAudioEl) this.customAudioEl.volume = this.bgmVolume;
   }
 
@@ -84,9 +122,7 @@ class AudioSynth {
   }
 
   public loadCustomMusicFile(file: File): string {
-    if (this.customAudioUrl) {
-      URL.revokeObjectURL(this.customAudioUrl);
-    }
+    if (this.customAudioUrl) URL.revokeObjectURL(this.customAudioUrl);
     this.customAudioUrl = URL.createObjectURL(file);
     if (!this.customAudioEl) {
       this.customAudioEl = new Audio();
@@ -110,95 +146,245 @@ class AudioSynth {
     }
   }
 
+  /** Creates a synthetic stereo impulse response for realistic concrete guardrail / canyon / tunnel reflections */
+  private createReverbImpulse(ctx: AudioContext): AudioBuffer {
+    const length = Math.floor(ctx.sampleRate * 0.42);
+    const buf = ctx.createBuffer(2, length, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      for (let i = 0; i < length; i++) {
+        const decay = Math.pow(1 - i / length, 2.8);
+        // Distinct early slapback reflection at ~18ms simulating guardrail wall bounce!
+        const slap = i === Math.floor(ctx.sampleRate * 0.018) ? 0.85 : 0;
+        data[i] = ((Math.random() * 2 - 1) * 0.45 + slap) * decay;
+      }
+    }
+    return buf;
+  }
+
   public startEngine(): void {
     this.unlock();
     if (!this.ctx || !this.sfxGain || this.runningEngine) return;
     this.runningEngine = true;
+    const ctx = this.ctx;
 
-    this.engineFilter = this.ctx.createBiquadFilter();
-    this.engineFilter.type = 'lowpass';
-    this.engineFilter.frequency.value = 320;
+    // Acoustic Bus: vehicleBus -> occlusionFilter (LPF) -> sfxGain (+ parallel Convolver reverb send!)
+    this.vehicleBus = ctx.createGain();
+    this.vehicleBus.gain.value = 1.0;
 
-    this.engineGain = this.ctx.createGain();
-    this.engineGain.gain.value = 0.08;
+    this.occlusionFilter = ctx.createBiquadFilter();
+    this.occlusionFilter.type = 'lowpass';
+    this.occlusionFilter.frequency.value = 12000;
+    this.occlusionFilter.Q.value = 0.8;
 
-    this.engineOsc1 = this.ctx.createOscillator();
-    this.engineOsc1.type = 'sawtooth';
-    this.engineOsc1.frequency.value = 75;
+    this.convolver = ctx.createConvolver();
+    this.convolver.buffer = this.createReverbImpulse(ctx);
+    this.reverbSend = ctx.createGain();
+    this.reverbSend.gain.value = 0.08;
 
-    this.engineOsc2 = this.ctx.createOscillator();
-    this.engineOsc2.type = 'triangle';
-    this.engineOsc2.frequency.value = 150;
+    this.vehicleBus.connect(this.occlusionFilter);
+    this.occlusionFilter.connect(this.sfxGain);
+    this.occlusionFilter.connect(this.reverbSend);
+    this.reverbSend.connect(this.convolver);
+    this.convolver.connect(this.sfxGain);
 
-    this.engineOsc1.connect(this.engineFilter);
-    this.engineOsc2.connect(this.engineFilter);
-    this.engineFilter.connect(this.engineGain);
-    this.engineGain.connect(this.sfxGain);
+    // 4-Layer Engine Tone Bus
+    this.engineToneFilter = ctx.createBiquadFilter();
+    this.engineToneFilter.type = 'lowpass';
+    this.engineToneFilter.frequency.value = 900;
+    this.engineToneFilter.connect(this.vehicleBus);
 
-    this.engineOsc1.start();
-    this.engineOsc2.start();
+    // Layer 1: Idle sub-rumble
+    this.oscIdle = ctx.createOscillator();
+    this.oscIdle.type = 'triangle';
+    this.gainIdle = ctx.createGain();
+    this.gainIdle.gain.value = 0.08;
+    this.oscIdle.connect(this.gainIdle);
+    this.gainIdle.connect(this.engineToneFilter);
 
-    // Tire screech noise generator
-    const bufferSize = this.ctx.sampleRate * 1.5;
-    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = Math.random() * 2 - 1;
-    }
-    const noise = this.ctx.createBufferSource();
-    noise.buffer = buffer;
-    noise.loop = true;
+    // Layer 2: Low-mid growl
+    this.oscLow = ctx.createOscillator();
+    this.oscLow.type = 'sawtooth';
+    this.gainLow = ctx.createGain();
+    this.gainLow.gain.value = 0.04;
+    this.oscLow.connect(this.gainLow);
+    this.gainLow.connect(this.engineToneFilter);
 
-    this.screechFilter = this.ctx.createBiquadFilter();
+    // Layer 3: High-RPM touge screamer
+    this.oscHigh = ctx.createOscillator();
+    this.oscHigh.type = 'sawtooth';
+    this.gainHigh = ctx.createGain();
+    this.gainHigh.gain.value = 0;
+    this.oscHigh.connect(this.gainHigh);
+    this.gainHigh.connect(this.engineToneFilter);
+
+    // Layer 4: Off-throttle deceleration overrun burble
+    this.oscOverrun = ctx.createOscillator();
+    this.oscOverrun.type = 'square';
+    this.gainOverrun = ctx.createGain();
+    this.gainOverrun.gain.value = 0;
+    this.oscOverrun.connect(this.gainOverrun);
+    this.gainOverrun.connect(this.engineToneFilter);
+
+    this.oscIdle.start();
+    this.oscLow.start();
+    this.oscHigh.start();
+    this.oscOverrun.start();
+
+    // Shared White Noise Loop for Tire Screech + Wind Rush + Kerb Rumble
+    const bufSize = ctx.sampleRate * 2;
+    const noiseBuf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    for (let i = 0; i < bufSize; i++) data[i] = Math.random() * 2 - 1;
+    this.noiseSrc = ctx.createBufferSource();
+    this.noiseSrc.buffer = noiseBuf;
+    this.noiseSrc.loop = true;
+
+    // Tire Screech
+    this.screechFilter = ctx.createBiquadFilter();
     this.screechFilter.type = 'bandpass';
-    this.screechFilter.frequency.value = 1450;
-    this.screechFilter.Q.value = 6.5;
-
-    this.screechGain = this.ctx.createGain();
+    this.screechFilter.frequency.value = 1480;
+    this.screechFilter.Q.value = 6.2;
+    this.screechGain = ctx.createGain();
     this.screechGain.gain.value = 0;
-
-    noise.connect(this.screechFilter);
+    this.noiseSrc.connect(this.screechFilter);
     this.screechFilter.connect(this.screechGain);
-    this.screechGain.connect(this.sfxGain);
-    noise.start();
-    (this.screechGain as unknown as { _noiseSrc: AudioBufferSourceNode })._noiseSrc = noise;
+    this.screechGain.connect(this.vehicleBus);
+
+    // Speed-Linear Wind Rush Noise
+    this.windFilter = ctx.createBiquadFilter();
+    this.windFilter.type = 'bandpass';
+    this.windFilter.frequency.value = 420;
+    this.windFilter.Q.value = 1.2;
+    this.windGain = ctx.createGain();
+    this.windGain.gain.value = 0;
+    this.noiseSrc.connect(this.windFilter);
+    this.windFilter.connect(this.windGain);
+    this.windGain.connect(this.vehicleBus);
+
+    // Kerb Rumble Noise
+    this.kerbFilter = ctx.createBiquadFilter();
+    this.kerbFilter.type = 'lowpass';
+    this.kerbFilter.frequency.value = 210;
+    this.kerbGain = ctx.createGain();
+    this.kerbGain.gain.value = 0;
+    this.noiseSrc.connect(this.kerbFilter);
+    this.kerbFilter.connect(this.kerbGain);
+    this.kerbGain.connect(this.vehicleBus);
+
+    this.noiseSrc.start();
   }
 
-  public updateEngine(rpmRatio: number, speedKmh: number, driftIntensity: number, isNitro: boolean): void {
-    if (!this.ctx || !this.runningEngine || !this.engineOsc1 || !this.engineOsc2 || !this.engineFilter || !this.engineGain) {
+  public updateEngine(frame: EngineAudioFrame): void {
+    if (!this.ctx || !this.runningEngine || !this.oscIdle || !this.oscLow || !this.oscHigh || !this.oscOverrun) {
       return;
     }
     const now = this.ctx.currentTime;
-    const baseFreq = 62 + rpmRatio * 135 + (isNitro ? 35 : 0);
-    this.engineOsc1.frequency.setTargetAtTime(baseFreq, now, 0.04);
-    this.engineOsc2.frequency.setTargetAtTime(baseFreq * 1.98, now, 0.04);
-    this.engineFilter.frequency.setTargetAtTime(280 + rpmRatio * 950 + (isNitro ? 550 : 0), now, 0.05);
-    this.engineGain.gain.setTargetAtTime(0.065 + (speedKmh / 220) * 0.075, now, 0.05);
+    const r = Math.max(0, Math.min(1, frame.rpmRatio));
+    const load = Math.max(0, Math.min(1, frame.throttleLoad));
 
-    if (this.screechGain && this.screechFilter) {
-      const targetScreech = speedKmh > 35 ? Math.min(0.11, driftIntensity * 0.11) : 0;
-      this.screechGain.gain.setTargetAtTime(targetScreech, now, 0.05);
-      this.screechFilter.frequency.setTargetAtTime(1250 + driftIntensity * 650, now, 0.06);
+    // Pitch-shift all 4 layers smoothly with RPM
+    const fBase = 48 + r * 145 + (frame.isNitro ? 26 : 0);
+    this.oscIdle.frequency.setTargetAtTime(fBase * 0.9, now, 0.03);
+    this.oscLow.frequency.setTargetAtTime(fBase * 1.5, now, 0.03);
+    this.oscHigh.frequency.setTargetAtTime(fBase * 3.02, now, 0.03);
+    this.oscOverrun.frequency.setTargetAtTime(fBase * 0.74, now, 0.04);
+
+    // 4-Layer Crossfade Curves driven by RPM & Throttle Load
+    const wIdle = Math.max(0, 1 - r * 2.4) * 0.11;
+    const wLow = Math.sin(Math.min(1, r * 1.25) * Math.PI) * (0.04 + load * 0.075);
+    const wHigh = Math.pow(Math.max(0, r - 0.35) / 0.65, 1.5) * (0.03 + load * 0.085);
+    const wOverrun = (1 - load) * Math.max(0, r - 0.25) * 0.06;
+
+    this.gainIdle!.gain.setTargetAtTime(wIdle, now, 0.04);
+    this.gainLow!.gain.setTargetAtTime(wLow, now, 0.04);
+    this.gainHigh!.gain.setTargetAtTime(wHigh, now, 0.04);
+    this.gainOverrun!.gain.setTargetAtTime(wOverrun, now, 0.04);
+
+    // Load opens engine intake brightness
+    this.engineToneFilter!.frequency.setTargetAtTime(
+      320 + r * 1150 + load * 620 + (frame.isNitro ? 700 : 0),
+      now,
+      0.04
+    );
+
+    // Progressive Tire Squeal (proportional to combined Slip Ratio / Slip Angle)
+    const targetScreech = frame.speedKmh > 25 ? Math.min(0.13, frame.tireSlip * 0.13) : 0;
+    this.screechGain!.gain.setTargetAtTime(targetScreech, now, 0.04);
+    this.screechFilter!.frequency.setTargetAtTime(1180 + frame.tireSlip * 740, now, 0.05);
+
+    // Linear Speed Wind Rush
+    const windAmt = Math.min(0.095, Math.max(0, (frame.speedKmh - 40) / 180) * 0.095);
+    this.windGain!.gain.setTargetAtTime(windAmt, now, 0.08);
+    this.windFilter!.frequency.setTargetAtTime(280 + frame.speedKmh * 3.8, now, 0.08);
+
+    // Kerb Rumble + Random Gravel/Pebble Underbody Pings!
+    const kerbAmt = frame.onKerb && frame.speedKmh > 18 ? 0.16 : 0;
+    this.kerbGain!.gain.setTargetAtTime(kerbAmt, now, 0.03);
+    if (frame.onKerb && frame.speedKmh > 35 && performance.now() - this.lastGravelPingMs > 160) {
+      this.lastGravelPingMs = performance.now();
+      if (Math.random() < 0.65) this.playGravelPing();
     }
+
+    // Cockpit vs Chase Cam LPF Occlusion + Guardrail Proximity Reverb Reflection!
+    const targetLpf = frame.cockpitCam ? 1650 : 12000;
+    this.occlusionFilter!.frequency.setTargetAtTime(targetLpf, now, 0.07);
+    const wallReverb = 0.06 + frame.wallProximity * 0.42 + (frame.cockpitCam ? 0.08 : 0);
+    this.reverbSend!.gain.setTargetAtTime(wallReverb, now, 0.06);
+  }
+
+  /** Authentic exhaust backfire pop-bang on upshift / high-RPM lift-off! */
+  public playBackfire(): void {
+    this.unlock();
+    if (!this.ctx || !this.vehicleBus) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(165 + Math.random() * 55, now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.11);
+    g.gain.setValueAtTime(0.24, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(g);
+    g.connect(this.vehicleBus);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
+  /** Metallic stone/gravel ping hitting the underbody when riding curbs or shoulders */
+  public playGravelPing(): void {
+    if (!this.ctx || !this.vehicleBus) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1800 + Math.random() * 1400, now);
+    osc.frequency.exponentialRampToValueAtTime(600, now + 0.035);
+    g.gain.setValueAtTime(0.07, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+    osc.connect(g);
+    g.connect(this.vehicleBus);
+    osc.start(now);
+    osc.stop(now + 0.045);
   }
 
   public stopEngine(): void {
     if (!this.runningEngine) return;
     this.runningEngine = false;
     try {
-      this.engineOsc1?.stop();
-      this.engineOsc2?.stop();
-      const ns = (this.screechGain as unknown as { _noiseSrc?: AudioBufferSourceNode })?._noiseSrc;
-      ns?.stop();
+      this.oscIdle?.stop();
+      this.oscLow?.stop();
+      this.oscHigh?.stop();
+      this.oscOverrun?.stop();
+      this.noiseSrc?.stop();
     } catch {
-      // Ignore already stopped
+      // Ignore
     }
-    this.engineOsc1 = null;
-    this.engineOsc2 = null;
-    this.engineFilter = null;
-    this.engineGain = null;
-    this.screechGain = null;
-    this.screechFilter = null;
+    this.oscIdle = null;
+    this.oscLow = null;
+    this.oscHigh = null;
+    this.oscOverrun = null;
+    this.noiseSrc = null;
   }
 
   public playBeep(high = false): void {
@@ -279,7 +465,7 @@ class AudioSynth {
     }
     if (!this.ctx || !this.bgmGain || this.bgmTimer !== null) return;
     const track = BGM_TRACKS[this.bgmTrackIndex] ?? BGM_TRACKS[0];
-    const stepMs = (60 / track.bpm / 4) * 1000; // 16th-note pulse
+    const stepMs = (60 / track.bpm / 4) * 1000;
     this.bgmStep = 0;
 
     const tick = () => {
@@ -287,7 +473,6 @@ class AudioSynth {
       const now = this.ctx.currentTime;
       const s = this.bgmStep % 16;
 
-      // Eurobeat four-on-the-floor kick
       if (s % 4 === 0) {
         const kick = this.ctx.createOscillator();
         const kg = this.ctx.createGain();
@@ -302,7 +487,6 @@ class AudioSynth {
         kick.stop(now + 0.12);
       }
 
-      // Octave off-beat synth bass
       const bassOctave = s % 2 === 0 ? -12 : 0;
       const bassShift = s < 8 ? 0 : s < 12 ? 5 : 7;
       const bassOsc = this.ctx.createOscillator();
@@ -316,7 +500,6 @@ class AudioSynth {
       bassOsc.start(now);
       bassOsc.stop(now + stepMs / 1000 + 0.02);
 
-      // Lead synth brass riff
       const noteIdx = track.pattern[s] % track.scale.length;
       if (s % 2 === 0 || s === 15) {
         const lead = this.ctx.createOscillator();
@@ -347,9 +530,7 @@ class AudioSynth {
 
   public stopBgm(): void {
     this.stopSynthLoopOnly();
-    if (this.customAudioEl) {
-      this.customAudioEl.pause();
-    }
+    if (this.customAudioEl) this.customAudioEl.pause();
   }
 }
 

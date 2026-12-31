@@ -49,6 +49,7 @@ import {
   RaceConfig,
   TimeOfDay,
   TrackDirection,
+  WeatherMode,
 } from './types/game';
 
 export const App: React.FC = () => {
@@ -57,6 +58,7 @@ export const App: React.FC = () => {
   const [selectedMapId, setSelectedMapId] = useState<string>(BUILTIN_MAPS[0].id);
   const [direction, setDirection] = useState<TrackDirection>('forward');
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>('default');
+  const [weather, setWeather] = useState<WeatherMode>('dry');
   const [aiLevel, setAiLevel] = useState<number>(2);
   const [activeRace, setActiveRace] = useState<RaceConfig | null>(null);
   const [raceRunKey, setRaceRunKey] = useState<number>(0);
@@ -149,6 +151,7 @@ export const App: React.FC = () => {
       map: selectedMap,
       direction: selectedMap.bidirectional ? direction : 'forward',
       timeOfDay,
+      weather,
       carId: save.selectedCarId,
       upgrades: currentUpgrades,
       liveryId: save.equippedLiveryByCar[save.selectedCarId] ?? 'stock-clean',
@@ -167,6 +170,7 @@ export const App: React.FC = () => {
       map,
       direction: 'forward',
       timeOfDay: 'default',
+      weather: 'dry',
       carId: exam.carId,
       upgrades: createEmptyUpgrades(exam.fixedUpgradeLevel),
       liveryId: save.equippedLiveryByCar[exam.carId] ?? 'stock-clean',
@@ -573,13 +577,25 @@ export const App: React.FC = () => {
           <div className="selected-map-card">
             <div style={{ fontSize: 11, color: '#94a3b8' }}>目前賽道（共 {allMaps.length} 圖 / {totalTracks} 賽道）</div>
             <div style={{ fontSize: 20, fontWeight: 900, marginTop: 2 }}>{selectedMap.name}</div>
-            <div style={{ marginTop: 4, display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+            <div style={{ marginTop: 4, display: 'flex', justifyContent: 'flex-end', gap: 6, flexWrap: 'wrap' }}>
               <span className="pill-tag" style={{ background: diffMeta.badgeBg, color: diffMeta.color }}>
                 {diffMeta.label}
               </span>
               <span className="pill-tag" style={{ background: 'rgba(255,255,255,0.1)' }}>
                 {selectedMap.bidirectional ? (direction === 'reverse' ? '反向' : '正向') : '單向下坡'}
               </span>
+              <button
+                className="pill-tag"
+                onClick={() => setWeather((w) => (w === 'dry' ? 'rain' : 'dry'))}
+                title="點擊切換晴朗 / 雨天"
+                style={{
+                  background: weather === 'rain' ? 'rgba(14,165,233,0.3)' : 'rgba(250,204,21,0.18)',
+                  color: weather === 'rain' ? '#7dd3fc' : '#fde047',
+                  border: '1px solid rgba(255,255,255,0.18)',
+                }}
+              >
+                {weather === 'rain' ? '🌧️ 雨天' : '☀️ 晴朗'}
+              </button>
               <span className="pill-tag" style={{ background: 'rgba(56,189,248,0.18)', color: '#38bdf8' }}>
                 AI Lv.{aiLevel}
               </span>
@@ -619,10 +635,12 @@ export const App: React.FC = () => {
           selectedMapId={selectedMapId}
           direction={direction}
           timeOfDay={timeOfDay}
+          weather={weather}
           aiLevel={aiLevel}
           onSelectMap={setSelectedMapId}
           onChangeDirection={setDirection}
           onChangeTimeOfDay={setTimeOfDay}
+          onChangeWeather={setWeather}
           onChangeAiLevel={setAiLevel}
           onRefreshOsm={async (id) => {
             const fresh = await fetchLiveOsmTrack(id);

@@ -1,5 +1,7 @@
 export type Difficulty = 'easy' | 'normal' | 'hard' | 'expert';
 export type TimeOfDay = 'default' | 'morning' | 'evening' | 'night';
+export type WeatherMode = 'dry' | 'rain';
+export type CameraMode = 'chase' | 'cockpit';
 export type TrackDirection = 'forward' | 'reverse';
 export type QualityMode = 'ultra' | 'eco';
 
@@ -304,12 +306,19 @@ export interface PaceNote {
 export interface RaceHudState {
   speedKmh: number;
   gear: number;
+  rpm: number;
   rpmRatio: number; // 0..1
   nitro: number; // 0..2 (2 full bars)
   isNitroActive: boolean;
   driftAngleDeg: number;
   isDrifting: boolean;
   countersteerWarning: boolean;
+  understeerWarning: boolean;
+  slipstreamActive: boolean;
+  weightFrontRatio: number; // 0.3..0.72
+  cameraMode: CameraMode;
+  weather: WeatherMode;
+  isBraking: boolean;
   exitBoostBanner: null | { label: string; bonus: number; timestamp: number };
   elapsedSec: number;
   progress: number; // 0..1
@@ -333,6 +342,7 @@ export interface RaceConfig {
   map: MapConfig;
   direction: TrackDirection;
   timeOfDay: TimeOfDay;
+  weather: WeatherMode;
   carId: string;
   upgrades: CarUpgrades;
   liveryId: string;

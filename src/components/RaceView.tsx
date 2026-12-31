@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Flame, Home, Pause, Play, RotateCcw, Trophy, Volume2 } from 'lucide-react';
+import { Camera, Disc, Flame, Home, Pause, Play, RotateCcw, Trophy, Volume2 } from 'lucide-react';
 import { PART_LEVEL_COLORS, PART_SLOTS } from '../data/customization';
 import { audioSynth } from '../engine/audioSynth';
 import { RaceEngine } from '../engine/raceEngine';
@@ -31,51 +31,73 @@ export function formatTime(sec: number): string {
   return `${String(mins).padStart(2, '0')}:${String(whole).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
 }
 
-/** Circular segmented cyan-to-orange arcade tachometer matching drift.kogfu.com */
-const SegmentedTachometer: React.FC<{ speedKmh: number; gear: number; rpmRatio: number }> = ({
-  speedKmh,
-  gear,
-  rpmRatio,
-}) => {
+/** Circular segmented cyan-to-orange tachometer with RPM & dynamic Weight Transfer gauge */
+const SegmentedTachometer: React.FC<{
+  speedKmh: number;
+  gear: number;
+  rpm: number;
+  rpmRatio: number;
+  weightFrontRatio: number;
+}> = ({ speedKmh, gear, rpm, rpmRatio, weightFrontRatio }) => {
   const segments = 32;
   const activeCount = Math.round(Math.min(1, Math.max(0.05, rpmRatio)) * segments);
   const startDeg = 135;
   const sweepDeg = 270;
+  const frontPct = Math.round(Math.min(72, Math.max(28, weightFrontRatio * 100)));
+  const rearPct = 100 - frontPct;
 
   return (
-    <div className="tach-wrap">
-      <svg viewBox="0 0 120 120" width="114" height="114">
-        {Array.from({ length: segments }).map((_, i) => {
-          const frac = i / (segments - 1);
-          const deg = startDeg + frac * sweepDeg;
-          const rad = (deg * Math.PI) / 180;
-          const r1 = 44;
-          const r2 = 54;
-          const x1 = 60 + Math.cos(rad) * r1;
-          const y1 = 60 + Math.sin(rad) * r1;
-          const x2 = 60 + Math.cos(rad) * r2;
-          const y2 = 60 + Math.sin(rad) * r2;
-          const isLit = i < activeCount;
-          const color =
-            frac > 0.78 ? '#fb923c' : frac > 0.55 ? '#fde047' : '#2dd4bf';
-          return (
-            <line
-              key={i}
-              x1={x1}
-              y1={y1}
-              x2={x2}
-              y2={y2}
-              stroke={isLit ? color : 'rgba(255,255,255,0.22)'}
-              strokeWidth="3.2"
-              strokeLinecap="round"
-            />
-          );
-        })}
-      </svg>
-      <div className="tach-center">
-        <div className="tach-speed">{speedKmh}</div>
-        <div className="tach-unit">km/h</div>
-        <div className="tach-gear">{gear}</div>
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
+      <div className="tach-wrap">
+        <svg viewBox="0 0 120 120" width="114" height="114">
+          {Array.from({ length: segments }).map((_, i) => {
+            const frac = i / (segments - 1);
+            const deg = startDeg + frac * sweepDeg;
+            const rad = (deg * Math.PI) / 180;
+            const r1 = 44;
+            const r2 = 54;
+            const x1 = 60 + Math.cos(rad) * r1;
+            const y1 = 60 + Math.sin(rad) * r1;
+            const x2 = 60 + Math.cos(rad) * r2;
+            const y2 = 60 + Math.sin(rad) * r2;
+            const isLit = i < activeCount;
+            const color =
+              frac > 0.82 ? '#fb7185' : frac > 0.68 ? '#fb923c' : frac > 0.5 ? '#fde047' : '#2dd4bf';
+            return (
+              <line
+                key={i}
+                x1={x1}
+                y1={y1}
+                x2={x2}
+                y2={y2}
+                stroke={isLit ? color : 'rgba(255,255,255,0.22)'}
+                strokeWidth="3.2"
+                strokeLinecap="round"
+              />
+            );
+          })}
+        </svg>
+        <div className="tach-center">
+          <div className="tach-speed">{speedKmh}</div>
+          <div className="tach-unit">km/h</div>
+          <div className="tach-gear">G{gear}</div>
+          <div className="tach-rpm">{rpm} RPM</div>
+        </div>
+      </div>
+
+      {/* Live Weight Transfer Bar (Front Dive vs Rear Squat) */}
+      <div className="weight-transfer-card" title="即時重心轉移（煞車前傾／加速後沉）">
+        <div className="weight-transfer-labels">
+          <span>前 {frontPct}%</span>
+          <span>後 {rearPct}%</span>
+        </div>
+        <div className="weight-transfer-track">
+          <div
+            className="weight-transfer-front"
+            style={{ width: `${frontPct}%` }}
+          />
+          <div className="weight-transfer-mid" />
+        </div>
       </div>
     </div>
   );
@@ -197,6 +219,9 @@ export const RaceView: React.FC<RaceViewProps> = ({
               <div style={{ fontSize: 12, fontWeight: 800, color: '#fde047' }}>
                 🎯 {formatTime(targetTime)} · {Math.round((hud?.progress ?? 0) * 100)}%
               </div>
+              {hud?.weather === 'rain' && (
+                <div className="weather-hud-pill">🌧️ 雨天濕滑 · 水窪反光</div>
+              )}
             </div>
 
             {minimap && (
@@ -250,9 +275,17 @@ export const RaceView: React.FC<RaceViewProps> = ({
             )}
           </div>
 
-          {/* Top-Right: Reset, Pause & Circular Segmented Tachometer */}
+          {/* Top-Right: Camera, Reset, Pause & Circular Segmented Tachometer */}
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
             <div style={{ display: 'flex', gap: 8, paddingTop: 6 }}>
+              <button
+                className="hud-mini-btn"
+                onClick={() => engineRef.current?.toggleCamera()}
+                title="切換視角：追尾 / 車內 (C)"
+              >
+                <Camera size={18} />
+                <span>{hud?.cameraMode === 'cockpit' ? '車內' : '追尾'}</span>
+              </button>
               {config.mode !== 'demo' ? (
                 <button
                   className="hud-mini-btn"
@@ -278,7 +311,9 @@ export const RaceView: React.FC<RaceViewProps> = ({
             <SegmentedTachometer
               speedKmh={hud?.speedKmh ?? 0}
               gear={hud?.gear ?? 1}
+              rpm={hud?.rpm ?? 1150}
               rpmRatio={hud?.rpmRatio ?? 0.1}
+              weightFrontRatio={hud?.weightFrontRatio ?? 0.52}
             />
           </div>
         </div>
@@ -286,7 +321,13 @@ export const RaceView: React.FC<RaceViewProps> = ({
         {/* Center Alerts */}
         <div className="race-center-banners">
           {hud && hud.countdown > 0 && <div className="countdown-num">{hud.countdown}</div>}
+          {hud?.understeerWarning && (
+            <div className="understeer-banner">⚠️ 推頭 UNDERSTEER（減速入彎）</div>
+          )}
           {hud?.countersteerWarning && <div className="countersteer-banner">⚠️ 反打！輕點反方向</div>}
+          {hud?.slipstreamActive && (
+            <div className="slipstream-banner">💨 尾流吸力 SLIPSTREAM +14 km/h</div>
+          )}
           {hud?.exitBoostBanner && (
             <div className="exit-banner">
               ⚡ {hud.exitBoostBanner.label} +{hud.exitBoostBanner.bonus} km/h
@@ -295,8 +336,31 @@ export const RaceView: React.FC<RaceViewProps> = ({
           {hud?.wallImpactText && <div className="impact-toast">{hud.wallImpactText}</div>}
         </div>
 
-        {/* Bottom-Center: Sleek Nitro Capsule (just like drift.kogfu.com!) */}
-        <div style={{ display: 'flex', justifyContent: 'center', paddingBottom: 4 }}>
+        {/* Bottom-Center: Brake Hold Button + Sleek Nitro Capsule */}
+        <div className="bottom-controls-row">
+          {config.mode !== 'demo' && (
+            <button
+              className={`brake-capsule ${hud?.isBraking ? 'active' : ''}`}
+              onPointerDown={() => {
+                audioSynth.unlock();
+                engineRef.current?.setTouchBrake(true);
+              }}
+              onPointerUp={() => engineRef.current?.setTouchBrake(false)}
+              onPointerLeave={() => engineRef.current?.setTouchBrake(false)}
+              onPointerCancel={() => engineRef.current?.setTouchBrake(false)}
+              style={{ pointerEvents: 'auto' }}
+              title="按住煞車 (↓ / S)"
+            >
+              <div className="brake-capsule-icon">
+                <Disc size={20} />
+              </div>
+              <div style={{ textAlign: 'left' }}>
+                <div style={{ fontSize: 14, fontWeight: 900, lineHeight: 1.1 }}>煞車</div>
+                <div style={{ fontSize: 10, color: '#fecdd3', fontWeight: 700 }}>↓ / S</div>
+              </div>
+            </button>
+          )}
+
           <button
             className={`nitro-capsule ${nitroReady ? 'ready' : ''}`}
             disabled={config.mode === 'demo' || !nitroReady}

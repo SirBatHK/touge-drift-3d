@@ -58,16 +58,21 @@ function heightToNormalCanvas(heights: Float32Array, size: number, strength: num
  * - Smooth polished wheel-path grooves with lower roughness (0.24..0.38) for real sun/moon/headlight reflections!
  * - Raised rumble-curb bumps in the normal map + crisp double white centerlines
  */
-export function createRoadPbrMaps(roadHex: string, kerbA: string, kerbB: string): RoadPbrMaps {
+export function createRoadPbrMaps(
+  roadHex: string,
+  kerbA: string,
+  kerbB: string,
+  wet = false
+): RoadPbrMaps {
   const size = 512;
 
-  // 1. Albedo Canvas
+  // 1. Albedo Canvas (darker saturated wet asphalt when raining)
   const albedoC = document.createElement('canvas');
   albedoC.width = size;
   albedoC.height = size;
   const ctx = albedoC.getContext('2d')!;
 
-  ctx.fillStyle = roadHex;
+  ctx.fillStyle = wet ? '#242933' : roadHex;
   ctx.fillRect(0, 0, size, size);
 
   // Subtle asphalt blotches & aggregate variation
@@ -75,7 +80,7 @@ export function createRoadPbrMaps(roadHex: string, kerbA: string, kerbB: string)
     const px = Math.floor(hash2d(i, 11) * size);
     const py = Math.floor(hash2d(i, 29) * size);
     const r = 10 + hash2d(i, 47) * 32;
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.06)';
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.07)';
     ctx.beginPath();
     ctx.arc(px, py, r, 0, Math.PI * 2);
     ctx.fill();
@@ -86,7 +91,7 @@ export function createRoadPbrMaps(roadHex: string, kerbA: string, kerbB: string)
     const px = Math.floor(hash2d(i, 71) * size);
     const py = Math.floor(hash2d(i, 97) * size);
     const bright = hash2d(i, 113) > 0.5;
-    ctx.fillStyle = bright ? 'rgba(220,225,235,0.07)' : 'rgba(10,12,16,0.11)';
+    ctx.fillStyle = bright ? 'rgba(220,225,235,0.07)' : 'rgba(10,12,16,0.12)';
     ctx.fillRect(px, py, 2, 2);
   }
 
@@ -94,7 +99,7 @@ export function createRoadPbrMaps(roadHex: string, kerbA: string, kerbB: string)
   const drawTrackGrad = (cx: number, width: number) => {
     const g = ctx.createLinearGradient(cx - width, 0, cx + width, 0);
     g.addColorStop(0, 'rgba(0,0,0,0)');
-    g.addColorStop(0.5, 'rgba(0,0,0,0.16)');
+    g.addColorStop(0.5, 'rgba(0,0,0,0.18)');
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.fillRect(cx - width, 0, width * 2, size);
@@ -110,7 +115,7 @@ export function createRoadPbrMaps(roadHex: string, kerbA: string, kerbB: string)
   ctx.fillRect(48, 382, size - 96, 3);
 
   // Concrete shoulder strips outside rumble curbs
-  ctx.fillStyle = '#c4cbd4';
+  ctx.fillStyle = wet ? '#8f98a6' : '#c4cbd4';
   ctx.fillRect(0, 0, 22, size);
   ctx.fillRect(size - 22, 0, 22, size);
 
@@ -130,13 +135,12 @@ export function createRoadPbrMaps(roadHex: string, kerbA: string, kerbB: string)
   ctx.fillRect(247, 0, 6, size);
   ctx.fillRect(259, 0, 6, size);
 
-  // 2. Heightfield -> Fine-Grained Tangent-Space Normal Map (smooth highway tarmac + crisp rumble ribs!)
+  // 2. Heightfield -> Fine-Grained Tangent-Space Normal Map
   const nSize = 256;
   const rawH = new Float32Array(nSize * nSize);
   for (let y = 0; y < nSize; y++) {
     for (let x = 0; x < nSize; x++) {
-      let h = hash2d(x, y) * 0.28 + hash2d(x >> 2, y >> 2) * 0.14;
-      // Raised rumble-strip ribs on edges
+      let h = hash2d(x, y) * (wet ? 0.16 : 0.28) + hash2d(x >> 2, y >> 2) * (wet ? 0.08 : 0.14);
       if ((x >= 11 && x <= 25) || (x >= nSize - 25 && x <= nSize - 11)) {
         h += Math.sin((y / 32) * Math.PI * 2) * 0.45 + 0.25;
       }
@@ -144,7 +148,6 @@ export function createRoadPbrMaps(roadHex: string, kerbA: string, kerbB: string)
       rawH[y * nSize + x] = h;
     }
   }
-  // 1-pass box blur so asphalt grain is fine & silky rather than blocky pebbles
   const heights = new Float32Array(nSize * nSize);
   for (let y = 0; y < nSize; y++) {
     for (let x = 0; x < nSize; x++) {
@@ -161,41 +164,40 @@ export function createRoadPbrMaps(roadHex: string, kerbA: string, kerbB: string)
         8;
     }
   }
-  const normalC = heightToNormalCanvas(heights, nSize, 1.15);
+  const normalC = heightToNormalCanvas(heights, nSize, wet ? 0.75 : 1.15);
 
-  // 3. PBR Roughness Map (darker = smoother/glossier specular reflections!)
+  // 3. PBR Roughness Map (In Rain mode, low-roughness puddles 0.05..0.18 create mirror reflections!)
   const roughC = document.createElement('canvas');
   roughC.width = nSize;
   roughC.height = nSize;
   const rCtx = roughC.getContext('2d')!;
-  rCtx.fillStyle = 'rgb(154,154,154)';
+  rCtx.fillStyle = wet ? 'rgb(66,66,66)' : 'rgb(154,154,154)';
   rCtx.fillRect(0, 0, nSize, nSize);
 
-  // Subtle elongated tire-sheen patches along driving direction
-  for (let i = 0; i < 40; i++) {
+  const patchCount = wet ? 68 : 40;
+  for (let i = 0; i < patchCount; i++) {
     const px = hash2d(i, 311) * nSize;
     const py = hash2d(i, 353) * nSize;
-    const rx = 10 + hash2d(i, 389) * 18;
-    const ry = 36 + hash2d(i, 409) * 56;
+    const rx = (wet ? 16 : 10) + hash2d(i, 389) * (wet ? 28 : 18);
+    const ry = (wet ? 34 : 36) + hash2d(i, 409) * 58;
     const grad = rCtx.createRadialGradient(px, py, 2, px, py, Math.max(rx, ry));
-    grad.addColorStop(0, 'rgba(62,62,62,0.42)');
-    grad.addColorStop(1, 'rgba(154,154,154,0)');
+    grad.addColorStop(0, wet ? 'rgba(12,12,12,0.88)' : 'rgba(62,62,62,0.42)');
+    grad.addColorStop(1, wet ? 'rgba(66,66,66,0)' : 'rgba(154,154,154,0)');
     rCtx.fillStyle = grad;
     rCtx.fillRect(px - rx, py - ry, rx * 2, ry * 2);
   }
 
-  // Polished glossy tire-path lanes (real sunlight & headlight specular sheen!)
   for (const cx of [64, 98, 158, 192]) {
     const g = rCtx.createLinearGradient(cx - 18, 0, cx + 18, 0);
-    g.addColorStop(0, 'rgba(154,154,154,0)');
-    g.addColorStop(0.5, 'rgba(66,66,66,0.75)');
-    g.addColorStop(1, 'rgba(154,154,154,0)');
+    g.addColorStop(0, wet ? 'rgba(66,66,66,0)' : 'rgba(154,154,154,0)');
+    g.addColorStop(0.5, wet ? 'rgba(18,18,18,0.85)' : 'rgba(66,66,66,0.75)');
+    g.addColorStop(1, wet ? 'rgba(66,66,66,0)' : 'rgba(154,154,154,0)');
     rCtx.fillStyle = g;
     rCtx.fillRect(cx - 18, 0, 36, nSize);
   }
 
   // Matte concrete shoulders & road paint
-  rCtx.fillStyle = 'rgb(212,212,212)';
+  rCtx.fillStyle = wet ? 'rgb(110,110,110)' : 'rgb(212,212,212)';
   rCtx.fillRect(0, 0, 26, nSize);
   rCtx.fillRect(nSize - 26, 0, 26, nSize);
   rCtx.fillRect(122, 0, 12, nSize);

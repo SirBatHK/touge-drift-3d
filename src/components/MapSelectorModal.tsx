@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Eye, Globe, Map as MapIcon, Play, PlusCircle, RefreshCw, Upload, X } from 'lucide-react';
 import { DIFFICULTY_META, getTotalTrackCount, parseCustomMapJSON } from '../data/maps';
 import { BakedOsmTrackData } from '../engine/osmTrackLoader';
-import { MapConfig, PlayerSave, TimeOfDay, TrackDirection } from '../types/game';
+import { MapConfig, PlayerSave, TimeOfDay, TrackDirection, WeatherMode } from '../types/game';
 import { formatTime } from './RaceView';
 
 interface MapSelectorModalProps {
@@ -12,10 +12,12 @@ interface MapSelectorModalProps {
   selectedMapId: string;
   direction: TrackDirection;
   timeOfDay: TimeOfDay;
+  weather: WeatherMode;
   aiLevel: number;
   onSelectMap: (mapId: string) => void;
   onChangeDirection: (dir: TrackDirection) => void;
   onChangeTimeOfDay: (tod: TimeOfDay) => void;
+  onChangeWeather: (w: WeatherMode) => void;
   onChangeAiLevel: (lv: number) => void;
   onRefreshOsm: (id: 'haruna' | 'tuen-mun-road') => Promise<void>;
   onAddCustomMap: (map: MapConfig) => void;
@@ -60,10 +62,12 @@ export const MapSelectorModal: React.FC<MapSelectorModalProps> = ({
   selectedMapId,
   direction,
   timeOfDay,
+  weather,
   aiLevel,
   onSelectMap,
   onChangeDirection,
   onChangeTimeOfDay,
+  onChangeWeather,
   onChangeAiLevel,
   onRefreshOsm,
   onAddCustomMap,
@@ -203,6 +207,20 @@ export const MapSelectorModal: React.FC<MapSelectorModalProps> = ({
                       {label}
                     </button>
                   ))}
+
+                  <span style={{ fontSize: 12, color: '#94a3b8', marginLeft: 8 }}>天氣：</span>
+                  <button
+                    className={`tab-btn ${weather === 'dry' ? 'active' : ''}`}
+                    onClick={() => onChangeWeather('dry')}
+                  >
+                    ☀️ 晴朗
+                  </button>
+                  <button
+                    className={`tab-btn ${weather === 'rain' ? 'active' : ''}`}
+                    onClick={() => onChangeWeather('rain')}
+                  >
+                    🌧️ 雨天（水窪反光）
+                  </button>
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -326,7 +344,8 @@ export const MapSelectorModal: React.FC<MapSelectorModalProps> = ({
             }}
           >
             <div style={{ fontSize: 13 }}>
-              已選：<strong>{activeMap.name}</strong>（{direction === 'reverse' ? revLabel : fwdLabel} · AI Lv.{aiLevel}）
+              已選：<strong>{activeMap.name}</strong>（{direction === 'reverse' ? revLabel : fwdLabel} ·{' '}
+              {weather === 'rain' ? '🌧️ 雨天' : '☀️ 晴朗'} · AI Lv.{aiLevel}）
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
               <button className="btn-secondary" onClick={() => onStartRace('demo')}>

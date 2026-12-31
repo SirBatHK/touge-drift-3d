@@ -366,7 +366,8 @@ export function buildTrack(
   map: MapConfig,
   direction: TrackDirection,
   timeOfDay: TimeOfDay,
-  lowDetail = false
+  lowDetail = false,
+  wet = false
 ): BuiltTrack {
   const group = new THREE.Group();
   const visuals = BIOME_VISUALS[map.biome] ?? BIOME_VISUALS['ocean-bridge'];
@@ -483,17 +484,17 @@ export function buildTrack(
   roadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(roadUvs, 2));
   roadGeo.setIndex(roadIdx);
 
-  const roadPbr = createRoadPbrMaps(visuals.roadHex, visuals.kerbA, visuals.kerbB);
+  const roadPbr = createRoadPbrMaps(visuals.roadHex, visuals.kerbA, visuals.kerbB, wet);
   const roadMat = new THREE.MeshPhysicalMaterial({
     map: roadPbr.albedo,
     normalMap: roadPbr.normal,
-    normalScale: new THREE.Vector2(0.22, 0.22),
+    normalScale: new THREE.Vector2(wet ? 0.14 : 0.22, wet ? 0.14 : 0.22),
     roughnessMap: roadPbr.roughness,
     roughness: 1.0,
-    metalness: 0.08,
-    clearcoat: 0.28,
-    clearcoatRoughness: 0.22,
-    envMapIntensity: 1.45,
+    metalness: wet ? 0.18 : 0.08,
+    clearcoat: wet ? 0.94 : 0.28,
+    clearcoatRoughness: wet ? 0.06 : 0.22,
+    envMapIntensity: wet ? 2.35 : 1.45,
     side: THREE.DoubleSide,
   });
   group.add(new THREE.Mesh(roadGeo, roadMat));
