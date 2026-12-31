@@ -22,9 +22,9 @@ const PRESETS = [
     startLon: 138.8772,
     endLat: 36.4958,
     endLon: 138.9128,
-    sampleStepM: 32,
-    horizontalScale: 0.72,
-    elevationScale: 0.48,
+    sampleStepM: 28,
+    horizontalScale: 0.55,
+    elevationScale: 0.45,
     startEleM: 1100,
     endEleM: 720,
   },
@@ -32,13 +32,13 @@ const PRESETS = [
     id: 'tuen-mun-road',
     name: '屯門公路（香港9號幹線）',
     overpassQuery:
-      '[out:json][timeout:30];way["highway"~"trunk|motorway|primary"]["name:en"~"Tuen Mun Road",i](22.356,113.972,22.390,114.108);(._;>;);out body;',
+      '[out:json][timeout:30];(way["highway"~"trunk|motorway|primary"]["name"~"屯門公路|Tuen Mun Road",i](22.356,113.972,22.392,114.110);way["highway"~"trunk|motorway|primary"]["name:en"~"Tuen Mun Road",i](22.356,113.972,22.392,114.110););(._;>;);out body;',
     startLat: 22.3708,
     startLon: 114.0845,
     endLat: 22.3688,
     endLon: 113.9985,
-    sampleStepM: 38,
-    horizontalScale: 0.46,
+    sampleStepM: 34,
+    horizontalScale: 0.48,
     elevationScale: 0.65,
     startEleM: 48,
     endEleM: 22,
@@ -81,30 +81,31 @@ function extractPath(data, preset) {
     }
   }
 
-  let startId = -1;
-  let endId = -1;
-  let bestStart = Infinity;
-  let bestEnd = Infinity;
-  for (const id of adj.keys()) {
-    const n = nodes.get(id);
-    if (!n) continue;
-    const ds = haversineMeters(n.lat, n.lon, preset.startLat, preset.startLon);
-    const de = haversineMeters(n.lat, n.lon, preset.endLat, preset.endLon);
-    if (ds < bestStart) {
-      bestStart = ds;
-      startId = id;
-    }
-    if (de < bestEnd) {
-      bestEnd = de;
-      endId = id;
-    }
-  }
-  if (startId === -1 || endId === -1 || startId === endId) return [];
+  const allGraphNodes = Array.from(adj.keys()).filter((id) => nodes.has(id));
+  if (allGraphNodes.length < 10) return [];
 
-  const dist = new Map([[startId, 0]]);
+  // Multi-source / multi-target candidates handle dual-carriageway oneway highways cleanly!
+  const startCandidates = allGraphNodes
+    .map((id) => ({ id, d: haversineMeters(nodes.get(id).lat, nodes.get(id).lon, preset.startLat, preset.startLon) }))
+    .sort((a, b) => a.d - b.d)
+    .slice(0, 12);
+
+  const endCandidateSet = new Set(
+    allGraphNodes
+      .map((id) => ({ id, d: haversineMeters(nodes.get(id).lat, nodes.get(id).lon, preset.endLat, preset.endLon) }))
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 12)
+      .map((x) => x.id)
+  );
+
+  const dist = new Map();
   const prev = new Map();
   const visited = new Set();
+  for (const sc of startCandidates) {
+    dist.set(sc.id, sc.d * 0.25);
+  }
 
+  let reachedEnd = -1;
   while (true) {
     let u = -1;
     let bestD = Infinity;
@@ -114,7 +115,11 @@ function extractPath(data, preset) {
         u = id;
       }
     }
-    if (u === -1 || u === endId) break;
+    if (u === -1) break;
+    if (endCandidateSet.has(u)) {
+      reachedEnd = u;
+      break;
+    }
     visited.add(u);
     for (const edge of adj.get(u) ?? []) {
       const alt = bestD + edge.w;
@@ -125,9 +130,9 @@ function extractPath(data, preset) {
     }
   }
 
-  if (!prev.has(endId)) return [];
+  if (reachedEnd === -1 || !prev.has(reachedEnd)) return [];
   const ids = [];
-  let cur = endId;
+  let cur = reachedEnd;
   while (cur !== undefined) {
     ids.push(cur);
     cur = prev.get(cur);

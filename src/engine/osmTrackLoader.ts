@@ -29,31 +29,29 @@ export const OSM_PRESETS: Record<'haruna' | 'tuen-mun-road', OsmTrackPreset> = {
   haruna: {
     id: 'haruna',
     name: '榛名山（群馬縣道33號）',
-    // Gunma Prefectural Route 33 (Lake Haruna down through the 5 hairpins toward Ikaho)
     overpassQuery:
       '[out:json][timeout:25];way["highway"~"secondary|primary|tertiary"]["ref"~"33"](36.470,138.872,36.498,138.918);(._;>;);out body;',
     startLat: 36.4732,
     startLon: 138.8772,
     endLat: 36.4958,
     endLon: 138.9128,
-    sampleStepM: 32,
-    horizontalScale: 0.72,
-    elevationScale: 0.48,
+    sampleStepM: 28,
+    horizontalScale: 0.55,
+    elevationScale: 0.45,
     startEleM: 1100,
     endEleM: 720,
   },
   'tuen-mun-road': {
     id: 'tuen-mun-road',
     name: '屯門公路（香港9號幹線）',
-    // Hong Kong Tuen Mun Road westbound (Ting Kau -> Sham Tseng -> Tsing Lung Tau -> Tai Lam -> Siu Lam)
     overpassQuery:
-      '[out:json][timeout:25];way["highway"~"trunk|motorway|primary"]["name:en"~"Tuen Mun Road",i](22.356,113.972,22.390,114.108);(._;>;);out body;',
+      '[out:json][timeout:25];(way["highway"~"trunk|motorway|primary"]["name"~"屯門公路|Tuen Mun Road",i](22.356,113.972,22.392,114.110);way["highway"~"trunk|motorway|primary"]["name:en"~"Tuen Mun Road",i](22.356,113.972,22.392,114.110););(._;>;);out body;',
     startLat: 22.3708,
     startLon: 114.0845,
     endLat: 22.3688,
     endLon: 113.9985,
-    sampleStepM: 38,
-    horizontalScale: 0.46,
+    sampleStepM: 34,
+    horizontalScale: 0.48,
     elevationScale: 0.65,
     startEleM: 48,
     endEleM: 22,
@@ -213,34 +211,30 @@ export function extractPathFromOverpassJson(
     }
   }
 
-  if (adj.size < 10) return [];
+  const allGraphNodes = Array.from(adj.keys()).filter((id) => nodes.has(id));
+  if (allGraphNodes.length < 10) return [];
 
-  // Find closest graph node to start and end coordinates
-  let startId = -1;
-  let endId = -1;
-  let bestStart = Infinity;
-  let bestEnd = Infinity;
-  for (const id of adj.keys()) {
-    const n = nodes.get(id);
-    if (!n) continue;
-    const ds = haversineMeters(n.lat, n.lon, preset.startLat, preset.startLon);
-    const de = haversineMeters(n.lat, n.lon, preset.endLat, preset.endLon);
-    if (ds < bestStart) {
-      bestStart = ds;
-      startId = id;
-    }
-    if (de < bestEnd) {
-      bestEnd = de;
-      endId = id;
-    }
-  }
-  if (startId === -1 || endId === -1 || startId === endId) return [];
+  const startCandidates = allGraphNodes
+    .map((id) => ({ id, d: haversineMeters(nodes.get(id)!.lat, nodes.get(id)!.lon, preset.startLat, preset.startLon) }))
+    .sort((a, b) => a.d - b.d)
+    .slice(0, 12);
 
-  // Dijkstra shortest path on road graph
-  const dist = new Map<number, number>([[startId, 0]]);
+  const endCandidateSet = new Set(
+    allGraphNodes
+      .map((id) => ({ id, d: haversineMeters(nodes.get(id)!.lat, nodes.get(id)!.lon, preset.endLat, preset.endLon) }))
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 12)
+      .map((x) => x.id)
+  );
+
+  const dist = new Map<number, number>();
   const prev = new Map<number, number>();
   const visited = new Set<number>();
+  for (const sc of startCandidates) {
+    dist.set(sc.id, sc.d * 0.25);
+  }
 
+  let reachedEnd = -1;
   while (true) {
     let u = -1;
     let bestD = Infinity;
@@ -250,7 +244,11 @@ export function extractPathFromOverpassJson(
         u = id;
       }
     }
-    if (u === -1 || u === endId) break;
+    if (u === -1) break;
+    if (endCandidateSet.has(u)) {
+      reachedEnd = u;
+      break;
+    }
     visited.add(u);
     for (const edge of adj.get(u) ?? []) {
       const alt = bestD + edge.w;
@@ -261,10 +259,10 @@ export function extractPathFromOverpassJson(
     }
   }
 
-  if (!prev.has(endId)) return [];
+  if (reachedEnd === -1 || !prev.has(reachedEnd)) return [];
 
   const pathIds: number[] = [];
-  let cur: number | undefined = endId;
+  let cur: number | undefined = reachedEnd;
   while (cur !== undefined) {
     pathIds.push(cur);
     cur = prev.get(cur);
