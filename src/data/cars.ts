@@ -102,6 +102,30 @@ export const CLASSIC_CARS: CarConfig[] = [
       description: '房車賽傳奇寬體操控王（免費解鎖・支援 /models/bmw-e30-m3.glb）',
     },
   },
+  {
+    id: 'skyline-kpgc10',
+    label: '2000GT-R (KPGC10)',
+    name: '2000GT-R (KPGC10)',
+    englishName: '1972 S20 DOHC Inline-6 Hakosuka',
+    tier: 'sports',
+    power: 328,
+    stats: { topSpeed: 108, accel: 109, cornering: 111 },
+    silhouette: 'skyline-kpgc10',
+    modelPath: '/models/skyline-kpgc10.glb',
+    glbPath: '/models/skyline-kpgc10.glb',
+    paintColor: '#d6dbe0',
+    defaultColor: '#d6dbe0',
+    accentColor: '#17191d',
+    metalness: 0.72,
+    roughness: 0.22,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    targetLength: 4.33,
+    unlockRule: {
+      type: 'starter',
+      description: '初代箱型戰神 52 連勝傳奇・銀白色（免費解鎖・/models/skyline-kpgc10.glb）',
+    },
+  },
 ];
 
 export const CARS: CarConfig[] = CLASSIC_CARS;

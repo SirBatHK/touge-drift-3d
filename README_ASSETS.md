@@ -12,6 +12,7 @@
 2. `public/models/porsche-930.glb` — **Porsche 930 Turbo**（目標車長 `4.29m`）
 3. `public/models/skyline-r32.glb` — **Nissan Skyline GT-R R32**（目標車長 `4.54m`）
 4. `public/models/bmw-e30-m3.glb` — **BMW E30 M3**（目標車長 `4.35m`）
+5. `public/models/skyline-kpgc10.glb` — **2000GT-R (KPGC10)**（銀白色・目標車長 `4.33m`，由 `node scripts/generate-kpgc10-glb.mjs` 生成）
 
 ### 免費模型來源
 - **Sketchfab（篩選 Downloadable + Free / CC License，選擇 glTF / GLB 格式）**：https://sketchfab.com/

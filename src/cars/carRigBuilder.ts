@@ -1092,7 +1092,7 @@ export function buildClassicCarRig(
           mesh.material = mats.glassMat;
         } else if (/tire|tyre|rubber|tread/.test(key) && !hasTextureMap) {
           mesh.material = mats.tireMat;
-        } else if (/rim|wheel.?hub|alloy|spoke/.test(key) && !hasTextureMap) {
+        } else if (/rim|wheel.?hub|alloy|spoke/.test(key) && !hasTextureMap && !/sportblack|black/.test(key)) {
           mesh.material = mats.rimMat;
         } else if (
           /body|paint|chassis|hood|bonnet|door|fender|roof|bumper|spoiler|wing|trunk/.test(key) &&

@@ -10,7 +10,8 @@ export type CarSilhouette =
   | 'ferrari-f40'
   | 'porsche-930'
   | 'skyline-r32'
-  | 'bmw-e30-m3';
+  | 'bmw-e30-m3'
+  | 'skyline-kpgc10';
 
 export type PartSlot = 'engine' | 'frame' | 'tires' | 'suspension' | 'underbody';
 export type Rarity = 'common' | 'rare' | 'epic' | 'legendary';
