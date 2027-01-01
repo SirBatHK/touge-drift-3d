@@ -30,9 +30,8 @@ let sharedDracoLoader: DRACOLoader | null = null;
 export function getSharedGltfLoader(): GLTFLoader {
   if (!sharedGltfLoader) {
     sharedDracoLoader = new DRACOLoader();
-    // Standard Three.js Draco decoder CDN fallback (also supports local public/draco/ if copied)
-    sharedDracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
-    sharedDracoLoader.setDecoderConfig({ type: 'js' });
+    // Self-hosted Three.js Draco decoder in public/draco/ (works offline, locally & on GitHub Pages)
+    sharedDracoLoader.setDecoderPath(resolvePublicAssetUrl('/draco/'));
 
     sharedGltfLoader = new GLTFLoader();
     sharedGltfLoader.setDRACOLoader(sharedDracoLoader);
@@ -47,18 +46,14 @@ export function isModelFileAvailable(modelPath: string): boolean {
 
 function classifyWheelSlot(name: string): WheelInspectionEntry['slot'] | null {
   const n = name.toLowerCase();
+  if (/steering|caliper|calliper|brake|disc|rotor/.test(n)) return null;
   const looksLikeWheel = /wheel|tyre|tire|rim|hub/.test(n);
   if (!looksLikeWheel) return null;
 
-  const isFront = /front|fl|fr|_f\b|\bf_|f_l|f_r|fwd/.test(n);
-  const isRear = /rear|back|rl|rr|_r\b|\br_|r_l|r_r|bwd/.test(n);
-  const isLeft = /left|fl|rl|_l\b|\bl_|_lh|lhs/.test(n);
-  const isRight = /right|fr|rr|_r\b|\br_|_rh|rhs/.test(n);
-
-  if (/(\b|_)fl(\b|_)|front.?left|left.?front/.test(n) || (isFront && isLeft)) return 'FL';
-  if (/(\b|_)fr(\b|_)|front.?right|right.?front/.test(n) || (isFront && isRight)) return 'FR';
-  if (/(\b|_)rl(\b|_)|rear.?left|back.?left|left.?rear/.test(n) || (isRear && isLeft)) return 'RL';
-  if (/(\b|_)rr(\b|_)|rear.?right|back.?right|right.?rear/.test(n) || (isRear && isRight)) return 'RR';
+  if (/(\b|_|wheel)fl(\b|_|\d)|front[\s_-]*(left|l)(\b|_|\d)|left[\s_-]*front/.test(n)) return 'FL';
+  if (/(\b|_|wheel)fr(\b|_|\d)|front[\s_-]*(right|r)(\b|_|\d)|right[\s_-]*front/.test(n)) return 'FR';
+  if (/(\b|_|wheel)(rl|bl)(\b|_|\d)|(rear|back)[\s_-]*(left|l)(\b|_|\d)|left[\s_-]*(rear|back)/.test(n)) return 'RL';
+  if (/(\b|_|wheel)(rr|br)(\b|_|\d)|(rear|back)[\s_-]*(right|r)(\b|_|\d)|right[\s_-]*(rear|back)/.test(n)) return 'RR';
   return 'UNKNOWN';
 }
 

@@ -258,15 +258,27 @@ function createCarMaterialSet(car: CarConfig, livery: LiveryConfig, ownedTexture
 }
 
 /**
- * Classifies a GLB mesh into a wheel corner by name (case-insensitive)
+ * Classifies a GLB node/mesh name into a wheel corner (case-insensitive),
+ * excluding steering wheels and brake calipers.
  */
 function matchWheelSlotName(name: string): WheelSlotKey | null {
   const n = name.toLowerCase();
+  if (/steering|caliper|calliper|disc|rotor/.test(n)) return null;
   if (!/wheel|tyre|tire|rim|hub/.test(n)) return null;
-  if (/(\b|_)fl(\b|_)|front.?left|left.?front|f_l/.test(n)) return 'fl';
-  if (/(\b|_)fr(\b|_)|front.?right|right.?front|f_r/.test(n)) return 'fr';
-  if (/(\b|_)rl(\b|_)|rear.?left|back.?left|left.?rear|r_l/.test(n)) return 'rl';
-  if (/(\b|_)rr(\b|_)|rear.?right|back.?right|right.?rear|r_r/.test(n)) return 'rr';
+  if (/(\b|_|wheel)fl(\b|_|\d)|front[\s_-]*(left|l)(\b|_|\d)|left[\s_-]*front|f_l/.test(n)) return 'fl';
+  if (/(\b|_|wheel)fr(\b|_|\d)|front[\s_-]*(right|r)(\b|_|\d)|right[\s_-]*front|f_r/.test(n)) return 'fr';
+  if (/(\b|_|wheel)(rl|bl)(\b|_|\d)|(rear|back)[\s_-]*(left|l)(\b|_|\d)|left[\s_-]*(rear|back)|r_l/.test(n)) return 'rl';
+  if (/(\b|_|wheel)(rr|br)(\b|_|\d)|(rear|back)[\s_-]*(right|r)(\b|_|\d)|right[\s_-]*(rear|back)|r_r/.test(n)) return 'rr';
+  return null;
+}
+
+function findWheelSlotInAncestors(obj: THREE.Object3D, stopAt: THREE.Object3D): WheelSlotKey | null {
+  let cur: THREE.Object3D | null = obj;
+  while (cur && cur !== stopAt) {
+    const slot = matchWheelSlotName(cur.name);
+    if (slot) return slot;
+    cur = cur.parent;
+  }
   return null;
 }
 
@@ -1047,34 +1059,76 @@ export function buildClassicCarRig(
         mesh.receiveShadow = true;
         candidateMeshes.push(mesh);
 
-        const rawMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+        const rawMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as
+          | THREE.MeshStandardMaterial
+          | undefined;
         const key = `${mesh.name} ${mesh.parent?.name ?? ''} ${rawMat?.name ?? ''}`.toLowerCase();
 
-        // Wheel grouping check
-        const slot = matchWheelSlotName(mesh.name) ?? matchWheelSlotName(mesh.parent?.name ?? '');
+        // Ancestor-aware wheel grouping (catches wheel_fl, WheelFL_rims, 3DWheel Front L_47, etc.)
+        const slot = findWheelSlotInAncestors(mesh, glbScene);
         if (slot) {
           namedWheelBuckets[slot].push(mesh);
         }
 
-        // PBR material assignment
+        // PBR material assignment (avoid hijacking brake discs/calipers or stripping embedded UV textures)
+        const hasTextureMap = Boolean(rawMat && 'map' in rawMat && rawMat.map);
         if (/reverse|backup.?light/.test(key)) {
           const revMat = mats.reverseLightMat.clone();
           mesh.material = revMat;
           reverseLightMaterials.push(revMat);
-        } else if (/brake|tail.?light|rear.?light|stop.?light/.test(key)) {
+        } else if (/tail.?light|rear.?light|stop.?light|brake.?light|lights_red|red_glass/.test(key)) {
           const brkMat = mats.brakeLightMat.clone();
           mesh.material = brkMat;
           brakeLightMaterials.push(brkMat);
-        } else if (/glass|window|windshield|windscreen|visor/.test(key)) {
+        } else if (/glass|window|windshield|windscreen|visor/.test(key) && !/taillight|red_glass|projector/.test(key)) {
           mesh.material = mats.glassMat;
-        } else if (/tire|tyre|rubber|tread/.test(key)) {
+        } else if (/tire|tyre|rubber|tread/.test(key) && !hasTextureMap) {
           mesh.material = mats.tireMat;
-        } else if (/rim|wheel.?hub|alloy|spoke/.test(key)) {
+        } else if (/rim|wheel.?hub|alloy|spoke/.test(key) && !hasTextureMap) {
           mesh.material = mats.rimMat;
-        } else if (/body|paint|chassis|hood|bonnet|door|fender|roof|bumper|spoiler|wing|trunk/.test(key)) {
-          mesh.material = mats.paintMat;
+        } else if (
+          /body|paint|chassis|hood|bonnet|door|fender|roof|bumper|spoiler|wing|trunk/.test(key) &&
+          !/interior|badge|plate|grille|grill|carbon|trim/.test(key)
+        ) {
+          if (hasTextureMap && rawMat) {
+            // Preserve baked GLB textures while boosting automotive clearcoat reflection
+            const enhanced = new THREE.MeshPhysicalMaterial({
+              map: rawMat.map,
+              normalMap: rawMat.normalMap ?? undefined,
+              roughnessMap: rawMat.roughnessMap ?? undefined,
+              metalnessMap: rawMat.metalnessMap ?? undefined,
+              color: '#ffffff',
+              metalness: Math.max(car.metalness * 0.75, rawMat.metalness ?? 0.3),
+              roughness: Math.min(0.32, rawMat.roughness ?? car.roughness),
+              clearcoat: car.clearcoat,
+              clearcoatRoughness: car.clearcoatRoughness,
+              envMapIntensity: 1.35,
+            });
+            mesh.material = enhanced;
+          } else {
+            mesh.material = mats.paintMat;
+          }
         }
       });
+
+      // Auto-detect -Z facing GLBs (e.g. Three.js official ferrari.glb) from front vs rear wheel Z positions
+      const frontWheelSample = namedWheelBuckets.fl[0] ?? namedWheelBuckets.fr[0];
+      const rearWheelSample = namedWheelBuckets.rl[0] ?? namedWheelBuckets.rr[0];
+      if (frontWheelSample && rearWheelSample) {
+        glbScene.updateMatrixWorld(true);
+        const fz = new THREE.Box3().setFromObject(frontWheelSample).getCenter(new THREE.Vector3()).z;
+        const rz = new THREE.Box3().setFromObject(rearWheelSample).getCenter(new THREE.Vector3()).z;
+        if (fz < rz - 0.1) {
+          glbScene.rotation.y += Math.PI;
+          glbScene.updateMatrixWorld(true);
+          _scratchBox.setFromObject(glbScene);
+          _scratchBox.getCenter(_scratchCenter);
+          glbScene.position.x -= _scratchCenter.x;
+          glbScene.position.z -= _scratchCenter.z;
+          glbScene.position.y -= _scratchBox.min.y;
+          glbScene.updateMatrixWorld(true);
+        }
+      }
 
       // Hide procedural body & procedural wheel groups (keep exhaust flames & shadow plane)
       bodyGroup.children.forEach((child) => {
