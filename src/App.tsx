@@ -7,16 +7,19 @@ import {
   Eye,
   HelpCircle,
   Map as MapIcon,
+  Menu,
   Play,
   Settings,
   ShoppingBag,
   Trophy,
+  Wrench,
+  X,
 } from 'lucide-react';
 import { GarageModal } from './components/GarageModal';
 import { MapSelectorModal } from './components/MapSelectorModal';
 import { ActiveModalType, ProgressionModals } from './components/ProgressionModals';
-import { formatTime, RaceView } from './components/RaceView';
-import { CAR_TIER_LABELS, CARS, getCarById } from './data/cars';
+import { RaceView } from './components/RaceView';
+import { CARS, getCarById } from './data/cars';
 import {
   createEmptyUpgrades,
   EXHAUST_FLAMES,
@@ -24,7 +27,7 @@ import {
   PART_SLOTS,
   UPGRADE_PART_COST,
 } from './data/customization';
-import { BUILTIN_MAPS, DIFFICULTY_META, getTotalTrackCount } from './data/maps';
+import { BUILTIN_MAPS } from './data/maps';
 import { QUESTS, TOUR_LANDMARKS, xpNeededForLevel } from './data/progression';
 import { audioSynth } from './engine/audioSynth';
 import { LobbyShowcase } from './engine/lobbyShowcase';
@@ -57,6 +60,8 @@ import { BUILD_LABEL } from './version';
 export const App: React.FC = () => {
   const [save, setSave] = useState<PlayerSave>(() => loadSave());
   const [activeModal, setActiveModal] = useState<ActiveModalType>(null);
+  const [menuOpen, setMenuOpen] = useState<boolean>(false);
+  const [showModelDebug, setShowModelDebug] = useState<boolean>(false);
   const [selectedMapId, setSelectedMapId] = useState<string>(BUILTIN_MAPS[0].id);
   const [direction, setDirection] = useState<TrackDirection>('forward');
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>('default');
@@ -469,8 +474,10 @@ export const App: React.FC = () => {
     );
   }
 
-  const totalTracks = getTotalTrackCount(allMaps);
-  const diffMeta = DIFFICULTY_META[selectedMap.difficulty];
+  const openFromMenu = (modal: ActiveModalType) => {
+    setMenuOpen(false);
+    setActiveModal(modal);
+  };
 
   return (
     <div className="app-root">
@@ -495,12 +502,12 @@ export const App: React.FC = () => {
         ))}
       </div>
 
-      {/* Temporary Garage / Showcase GLB Load Status Debug Line */}
-      {carLoadDebug && (
+      {/* Optional GLB Load Status Debug Overlay (toggled inside Menu -> 模型載入除錯) */}
+      {showModelDebug && carLoadDebug && (
         <div
           style={{
             position: 'fixed',
-            bottom: 66,
+            top: 56,
             left: 16,
             zIndex: 60,
             pointerEvents: 'none',
@@ -512,7 +519,7 @@ export const App: React.FC = () => {
             fontSize: 10,
             lineHeight: 1.45,
             color: '#e2e8f0',
-            maxWidth: 460,
+            maxWidth: 420,
             wordBreak: 'break-all',
           }}
         >
@@ -539,177 +546,238 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* Lobby HUD */}
-      <div className="lobby-overlay">
-        <div>
-          <div className="top-bar">
-            <div className="brand-cluster">
-              <div className="brand-badge">山道甩尾 3D</div>
-              <div className="driver-pill">
-                <span className="driver-level">LV.{save.level}</span>
-                <strong>{save.nickname}</strong>
+      {/* Slide-Out Main Menu Drawer */}
+      {menuOpen && (
+        <div className="menu-drawer-backdrop" onClick={() => setMenuOpen(false)}>
+          <div className="menu-drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="menu-drawer-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div className="brand-badge" style={{ fontSize: 13, padding: '4px 9px' }}>
+                  山道甩尾 3D
+                </div>
+              </div>
+              <button className="icon-btn" onClick={() => setMenuOpen(false)} aria-label="關閉選單">
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="menu-drawer-profile">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span className="driver-level">LV.{save.level}</span>
+                  <strong style={{ fontSize: 14 }}>{save.nickname}</strong>
+                </div>
                 <span style={{ fontSize: 11, color: '#94a3b8' }}>
                   XP {save.xp}/{xpNeededForLevel(save.level)}
                 </span>
               </div>
-            </div>
-
-            <div className="currency-bar">
-              <div className="currency-pill">🪙 {save.coins.toLocaleString()}</div>
-              <div className="currency-pill">💎 {save.diamonds.toLocaleString()}</div>
-              <div className="currency-pill">🎁 {save.goldPackTokens}/100</div>
-              <button className="icon-btn" onClick={() => setActiveModal('settings')}>
-                <Settings size={16} /> 設定
-              </button>
-              <div
-                className="currency-pill"
-                style={{
-                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                  fontSize: 11,
-                  color: '#38bdf8',
-                  borderColor: 'rgba(56, 189, 248, 0.4)',
-                }}
-              >
-                {BUILD_LABEL}
+              <div style={{ display: 'flex', gap: 10, fontSize: 12, color: '#cbd5e1' }}>
+                <span>🪙 {save.coins.toLocaleString()}</span>
+                <span>💎 {save.diamonds.toLocaleString()}</span>
+                <span>🎁 {save.goldPackTokens}/100</span>
               </div>
             </div>
+
+            <div className="menu-drawer-list">
+              <button className="menu-drawer-item" onClick={() => openFromMenu('garage')}>
+                <span className="menu-drawer-item-left">
+                  <Car size={16} color="#38bdf8" /> 車庫 / 改裝 / 外觀
+                </span>
+                <span style={{ fontSize: 11, color: '#94a3b8' }}>
+                  Lv.{Object.values(currentUpgrades).reduce((a, b) => a + b, 0)}/25
+                </span>
+              </button>
+
+              <button className="menu-drawer-item" onClick={() => openFromMenu('maps')}>
+                <span className="menu-drawer-item-left">
+                  <MapIcon size={16} color="#fbbf24" /> 選擇賽道與天氣
+                </span>
+                <span style={{ fontSize: 11, color: '#94a3b8' }}>{selectedMap.name}</span>
+              </button>
+
+              <button
+                className="menu-drawer-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  launchRace('demo');
+                }}
+              >
+                <span className="menu-drawer-item-left">
+                  <Eye size={16} color="#a78bfa" /> 看 AI 示範跑法
+                </span>
+              </button>
+
+              <button className="menu-drawer-item" onClick={() => openFromMenu('quests')}>
+                <span className="menu-drawer-item-left">
+                  <CheckCircle2 size={16} color="#4ade80" /> 每日 / 每週任務
+                </span>
+                <span className="pill-tag" style={{ background: 'rgba(255,61,104,0.28)', color: '#fda4af' }}>
+                  限時 2×
+                </span>
+              </button>
+
+              <button className="menu-drawer-item" onClick={() => openFromMenu('tour')}>
+                <span className="menu-drawer-item-left">
+                  <Compass size={16} color="#34d399" /> 環島活動
+                </span>
+                {save.tourDice > 0 && (
+                  <span className="pill-tag" style={{ background: 'rgba(52,211,153,0.25)', color: '#6ee7b7' }}>
+                    🎲 {save.tourDice}
+                  </span>
+                )}
+              </button>
+
+              <button className="menu-drawer-item" onClick={() => openFromMenu('shop')}>
+                <span className="menu-drawer-item-left">
+                  <ShoppingBag size={16} color="#ff9900" /> 商城抽獎
+                </span>
+              </button>
+
+              <button className="menu-drawer-item" onClick={() => openFromMenu('licenses')}>
+                <span className="menu-drawer-item-left">
+                  <Award size={16} color="#fbbf24" /> 駕照考驗
+                </span>
+                <span style={{ fontSize: 11, color: '#94a3b8' }}>{save.passedLicenses.length}/6</span>
+              </button>
+
+              <button className="menu-drawer-item" onClick={() => openFromMenu('achievements')}>
+                <span className="menu-drawer-item-left">
+                  <Trophy size={16} color="#f472b6" /> 成就
+                </span>
+                <span style={{ fontSize: 11, color: '#94a3b8' }}>{save.unlockedAchievements.length}</span>
+              </button>
+
+              <button className="menu-drawer-item" onClick={() => openFromMenu('settings')}>
+                <span className="menu-drawer-item-left">
+                  <Settings size={16} color="#cbd5e1" /> 設定與存檔移轉
+                </span>
+              </button>
+
+              <button className="menu-drawer-item" onClick={() => openFromMenu('help')}>
+                <span className="menu-drawer-item-left">
+                  <HelpCircle size={16} color="#38bdf8" /> 怎麼玩
+                </span>
+              </button>
+
+              <button
+                className="menu-drawer-item"
+                onClick={() => setShowModelDebug((v) => !v)}
+                style={{ marginTop: 4, opacity: 0.85 }}
+              >
+                <span className="menu-drawer-item-left" style={{ fontSize: 12 }}>
+                  🔍 模型載入除錯資訊
+                </span>
+                <span
+                  className="pill-tag"
+                  style={{
+                    background: showModelDebug ? 'rgba(74,222,128,0.25)' : 'rgba(255,255,255,0.1)',
+                    color: showModelDebug ? '#4ade80' : '#94a3b8',
+                  }}
+                >
+                  {showModelDebug ? '開啟' : '關閉'}
+                </span>
+              </button>
+            </div>
+
+            <div className="menu-drawer-footer">
+              <span>拖曳大廳背景可 360° 賞車</span>
+              <span style={{ fontFamily: 'monospace', color: '#38bdf8' }}>{BUILD_LABEL}</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Clean Minimal Lobby HUD — Unobstructed 3D Car Showroom */}
+      <div className="lobby-overlay">
+        {/* Top Bar: Menu + Brand on Left, Coins/Diamonds + Version/Build on Right */}
+        <div className="top-bar">
+          <div className="brand-cluster">
+            <button className="menu-btn" onClick={() => setMenuOpen(true)}>
+              <Menu size={17} /> 選單
+              {save.tourDice > 0 && <span className="menu-dot" />}
+            </button>
+            <div className="brand-badge">山道甩尾 3D</div>
           </div>
 
-          <div className="quick-nav">
-            <button className="quick-chip" onClick={() => setActiveModal('quests')}>
-              <CheckCircle2 size={15} color="#4ade80" /> 任務
-              <span className="badge">限時 2×</span>
-            </button>
-            <button className="quick-chip" onClick={() => setActiveModal('tour')}>
-              <Compass size={15} color="#34d399" /> 環島活動
-              {save.tourDice > 0 && <span className="badge">🎲 {save.tourDice}</span>}
-            </button>
-            <button className="quick-chip" onClick={() => setActiveModal('shop')}>
-              <ShoppingBag size={15} color="#ff9900" /> 商城抽獎
-            </button>
-            <button className="quick-chip" onClick={() => setActiveModal('licenses')}>
-              <Award size={15} color="#fbbf24" /> 駕照 ({save.passedLicenses.length}/6)
-            </button>
-            <button className="quick-chip" onClick={() => setActiveModal('achievements')}>
-              <Trophy size={15} color="#f472b6" /> 成就 ({save.unlockedAchievements.length})
-            </button>
-            <button className="quick-chip" onClick={() => setActiveModal('help')}>
-              <HelpCircle size={15} color="#38bdf8" /> 怎麼玩
-            </button>
+          <div className="currency-bar">
+            <div className="currency-pill">🪙 {save.coins.toLocaleString()}</div>
+            <div className="currency-pill">💎 {save.diamonds.toLocaleString()}</div>
+            <div
+              className="currency-pill"
+              style={{
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                fontSize: 11,
+                color: '#38bdf8',
+                borderColor: 'rgba(56, 189, 248, 0.4)',
+              }}
+            >
+              {BUILD_LABEL}
+            </div>
           </div>
         </div>
 
-        {/* Middle Showroom Cards */}
-        <div className="lobby-middle">
-          <div className="car-spotlight-card">
-            <h2>
-              {currentCar.name}
-              <span className="pill-tag" style={{ background: 'rgba(255,255,255,0.1)', color: '#fbbf24', fontSize: 11 }}>
-                {CAR_TIER_LABELS[currentCar.tier]}
-              </span>
-            </h2>
-            <div className="sub">
-              {currentCar.englishName} · 總戰力 {currentCar.power + Object.values(currentUpgrades).reduce((a, b) => a + b * 2, 0)}
+        {/* Bottom Dock: Compact Car Switcher on Left, Track/Weather + Start Race on Right */}
+        <div className="bottom-dock">
+          <div className="lobby-car-dock">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+              <strong style={{ fontSize: 14 }}>{currentCar.label}</strong>
+              <button
+                className="pill-tag"
+                onClick={() => setActiveModal('garage')}
+                style={{
+                  background: 'rgba(56,189,248,0.18)',
+                  color: '#7dd3fc',
+                  border: '1px solid rgba(56,189,248,0.35)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  padding: '3px 9px',
+                }}
+              >
+                <Wrench size={11} /> 改裝
+              </button>
             </div>
-            <div className="stat-row">
-              <span style={{ width: 32 }}>極速</span>
-              <div className="stat-bar-track">
-                <div className="stat-bar-fill" style={{ width: `${Math.min(100, (currentCar.stats.topSpeed - 85) * 3 + currentUpgrades.engine * 4)}%` }} />
-              </div>
-              <span>{currentCar.stats.topSpeed}</span>
-            </div>
-            <div className="stat-row">
-              <span style={{ width: 32 }}>加速</span>
-              <div className="stat-bar-track">
-                <div className="stat-bar-fill" style={{ width: `${Math.min(100, (currentCar.stats.accel - 85) * 3 + currentUpgrades.engine * 4)}%` }} />
-              </div>
-              <span>{currentCar.stats.accel}</span>
-            </div>
-            <div className="stat-row">
-              <span style={{ width: 32 }}>過彎</span>
-              <div className="stat-bar-track">
-                <div className="stat-bar-fill" style={{ width: `${Math.min(100, (currentCar.stats.cornering - 85) * 3 + currentUpgrades.tires * 4)}%` }} />
-              </div>
-              <span>{currentCar.stats.cornering}</span>
-            </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 9 }}>
+            <div className="lobby-car-pills">
               {CARS.map((c) => {
                 const active = c.id === save.selectedCarId;
+                const shortName = c.label
+                  .replace('Nissan ', '')
+                  .replace('Porsche ', '')
+                  .replace('Ferrari ', '')
+                  .replace('BMW ', '');
                 return (
                   <button
                     key={c.id}
-                    className="pill-tag"
-                    onClick={() => {
-                      setSave((prev) => ({ ...prev, selectedCarId: c.id }));
-                      pushToast(`🏎️ 已切換座駕：${c.label}`);
-                    }}
-                    style={{
-                      background: active ? 'linear-gradient(135deg, #ff3d68, #ff9900)' : 'rgba(255,255,255,0.08)',
-                      color: '#fff',
-                      border: active ? '1px solid #fbbf24' : '1px solid rgba(255,255,255,0.16)',
-                      padding: '3px 8px',
-                      fontSize: 10,
-                    }}
+                    className={`lobby-car-pill ${active ? 'active' : ''}`}
+                    onClick={() => setSave((prev) => ({ ...prev, selectedCarId: c.id }))}
                   >
-                    {c.label.replace('Nissan ', '')}
+                    {shortName}
                   </button>
                 );
               })}
             </div>
-            <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 7 }}>
-              拖曳螢幕 360° 賞車 · 車長 {currentCar.targetLength}m · 改裝 Lv.{Object.values(currentUpgrades).reduce((a, b) => a + b, 0)}/25
-            </div>
           </div>
 
-          <div className="selected-map-card">
-            <div style={{ fontSize: 11, color: '#94a3b8' }}>目前賽道（共 {allMaps.length} 圖 / {totalTracks} 賽道）</div>
-            <div style={{ fontSize: 20, fontWeight: 900, marginTop: 2 }}>{selectedMap.name}</div>
-            <div style={{ marginTop: 4, display: 'flex', justifyContent: 'flex-end', gap: 6, flexWrap: 'wrap' }}>
-              <span className="pill-tag" style={{ background: diffMeta.badgeBg, color: diffMeta.color }}>
-                {diffMeta.label}
-              </span>
-              <span className="pill-tag" style={{ background: 'rgba(255,255,255,0.1)' }}>
-                {selectedMap.bidirectional ? (direction === 'reverse' ? '反向' : '正向') : '單向下坡'}
-              </span>
-              <button
-                className="pill-tag"
-                onClick={() => setWeather((w) => (w === 'dry' ? 'rain' : 'dry'))}
-                title="點擊切換晴朗 / 雨天"
-                style={{
-                  background: weather === 'rain' ? 'rgba(14,165,233,0.3)' : 'rgba(250,204,21,0.18)',
-                  color: weather === 'rain' ? '#7dd3fc' : '#fde047',
-                  border: '1px solid rgba(255,255,255,0.18)',
-                }}
-              >
-                {weather === 'rain' ? '🌧️ 雨天' : '☀️ 晴朗'}
-              </button>
-              <span className="pill-tag" style={{ background: 'rgba(56,189,248,0.18)', color: '#38bdf8' }}>
-                AI Lv.{aiLevel}
-              </span>
-            </div>
-            <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 6 }}>
-              目標 {formatTime(selectedMap.targetTimeSec)} · WR {formatTime(selectedMap.wrTimeSec)}
-            </div>
-          </div>
-        </div>
-
-        {/* Bottom Dock */}
-        <div className="bottom-dock">
-          <div className="dock-left">
-            <button className="btn-secondary" onClick={() => setActiveModal('garage')}>
-              <Car size={17} color="#38bdf8" /> 車庫 / 改裝 / 外觀
+          <div className="lobby-race-dock">
+            <button className="lobby-track-chip" onClick={() => setActiveModal('maps')}>
+              <MapIcon size={15} color="#fbbf24" />
+              <span>{selectedMap.name}</span>
             </button>
-            <button className="btn-secondary" onClick={() => setActiveModal('maps')}>
-              <MapIcon size={17} color="#fbbf24" /> 選擇賽道 ({allMaps.length}圖)
+            <button
+              className="lobby-track-chip"
+              onClick={() => setWeather((w) => (w === 'dry' ? 'rain' : 'dry'))}
+              title="切換晴朗 / 雨天"
+              style={{
+                borderColor: weather === 'rain' ? 'rgba(56,189,248,0.5)' : 'rgba(250,204,21,0.35)',
+                color: weather === 'rain' ? '#7dd3fc' : '#fde047',
+              }}
+            >
+              {weather === 'rain' ? '🌧️ 雨天' : '☀️ 晴朗'}
             </button>
-            <button className="btn-secondary" onClick={() => launchRace('demo')}>
-              <Eye size={17} /> 看示範
+            <button className="btn-primary" onClick={() => launchRace('solo')}>
+              <Play size={18} /> 開始比賽
             </button>
           </div>
-
-          <button className="btn-primary" onClick={() => launchRace('solo')}>
-            <Play size={18} /> 單人挑戰
-          </button>
         </div>
       </div>
 

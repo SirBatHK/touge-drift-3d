@@ -66,20 +66,24 @@ export class LobbyShowcase {
     this.camera.position.set(0, 2.0, 6.2);
     this.camera.lookAt(0, 0.65, 0);
 
-    // Showroom studio lighting with soft shadows
-    this.scene.add(new THREE.HemisphereLight('#93c5fd', '#1e1b4b', 0.9));
-    const keyLight = new THREE.DirectionalLight('#fff7ed', 2.0);
-    keyLight.position.set(6, 10, 8);
+    // Showroom studio lighting with soft shadows & bright front fill for dark metallic cars
+    this.scene.add(new THREE.HemisphereLight('#e2e8f0', '#1e293b', 1.35));
+    const keyLight = new THREE.DirectionalLight('#ffffff', 2.5);
+    keyLight.position.set(6, 11, 8);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.bias = -0.0005;
     this.scene.add(keyLight);
 
-    const rimLight = new THREE.PointLight('#ff3d68', 4.5, 18);
+    const frontFill = new THREE.DirectionalLight('#e0f2fe', 1.45);
+    frontFill.position.set(-5, 4, 7);
+    this.scene.add(frontFill);
+
+    const rimLight = new THREE.PointLight('#ff3d68', 5.0, 20);
     rimLight.position.set(-5, 3, -5);
     this.scene.add(rimLight);
 
-    const cyanRim = new THREE.PointLight('#38bdf8', 4.0, 18);
+    const cyanRim = new THREE.PointLight('#38bdf8', 4.5, 20);
     cyanRim.position.set(5, 2.5, -4);
     this.scene.add(cyanRim);
 

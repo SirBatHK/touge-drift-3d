@@ -454,8 +454,8 @@ function populateProceduralClassicCar(
   const aDz = Math.abs(cabFront - cabRoofFront);
   const cLen = Math.hypot(dyPillar, cDz) * 0.94;
   const aLen = Math.hypot(dyPillar, aDz) * 0.94;
-  const cTilt = -Math.atan2(cDz, dyPillar);
-  const aTilt = Math.atan2(aDz, dyPillar);
+  const cTilt = Math.atan2(cDz, dyPillar);
+  const aTilt = -Math.atan2(aDz, dyPillar);
 
   for (const sx of [-1, 1]) {
     const px = sx * (cabW * 0.44);
@@ -1055,6 +1055,10 @@ export function buildClassicCarRig(
       glbScene.traverse((obj) => {
         if (!(obj as THREE.Mesh).isMesh) return;
         const mesh = obj as THREE.Mesh;
+        // Fix GLBs exported without vertex normals (e.g. skyline-r32.glb -> otherwise renders pitch black!)
+        if (mesh.geometry && !mesh.geometry.attributes.normal) {
+          mesh.geometry.computeVertexNormals();
+        }
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         candidateMeshes.push(mesh);
@@ -1072,6 +1076,10 @@ export function buildClassicCarRig(
 
         // PBR material assignment (avoid hijacking brake discs/calipers or stripping embedded UV textures)
         const hasTextureMap = Boolean(rawMat && 'map' in rawMat && rawMat.map);
+        const hasBrokenDarkPbr = Boolean(
+          rawMat && (rawMat.metalness ?? 0) >= 0.9 && (rawMat.roughness ?? 0) >= 0.85
+        );
+
         if (/reverse|backup.?light/.test(key)) {
           const revMat = mats.reverseLightMat.clone();
           mesh.material = revMat;
@@ -1092,22 +1100,34 @@ export function buildClassicCarRig(
         ) {
           if (hasTextureMap && rawMat) {
             // Preserve baked GLB textures while boosting automotive clearcoat reflection
+            // Strip broken metalness/roughness maps when GLB exported metallic=1/roughness=0.98
             const enhanced = new THREE.MeshPhysicalMaterial({
               map: rawMat.map,
               normalMap: rawMat.normalMap ?? undefined,
-              roughnessMap: rawMat.roughnessMap ?? undefined,
-              metalnessMap: rawMat.metalnessMap ?? undefined,
+              roughnessMap: hasBrokenDarkPbr ? undefined : (rawMat.roughnessMap ?? undefined),
+              metalnessMap: hasBrokenDarkPbr ? undefined : (rawMat.metalnessMap ?? undefined),
               color: '#ffffff',
-              metalness: Math.max(car.metalness * 0.75, rawMat.metalness ?? 0.3),
-              roughness: Math.min(0.32, rawMat.roughness ?? car.roughness),
+              metalness: hasBrokenDarkPbr ? Math.min(0.45, car.metalness) : Math.max(car.metalness * 0.75, rawMat.metalness ?? 0.3),
+              roughness: hasBrokenDarkPbr ? car.roughness : Math.min(0.32, rawMat.roughness ?? car.roughness),
               clearcoat: car.clearcoat,
               clearcoatRoughness: car.clearcoatRoughness,
-              envMapIntensity: 1.35,
+              envMapIntensity: 1.55,
             });
             mesh.material = enhanced;
           } else {
             mesh.material = mats.paintMat;
           }
+        } else if (hasBrokenDarkPbr && rawMat) {
+          // Also rescue non-body meshes (e.g. wheels sharing a broken metallic=1/roughness=0.98 material!)
+          const rescued = new THREE.MeshStandardMaterial({
+            map: rawMat.map ?? undefined,
+            normalMap: rawMat.normalMap ?? undefined,
+            color: rawMat.map ? '#ffffff' : '#94a3b8',
+            metalness: 0.35,
+            roughness: 0.42,
+            envMapIntensity: 1.35,
+          });
+          mesh.material = rescued;
         }
       });
 
